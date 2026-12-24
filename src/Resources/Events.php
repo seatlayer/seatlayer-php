@@ -77,7 +77,21 @@ final class Events
         } while ($cursor !== null);
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * Create an event from a chart.
+     *
+     * `$buyerCheckout` `seatlayer` lets SeatLayer checkout take the payment, and `$bookingMode`
+     * `free` makes bookings nobody pays for; either makes an event that starts in setup, with
+     * sales closed. Without them your server books the seats, and the event is live at once.
+     * `$whoCanBook` is for guest lists: `guests` or `both` (guests first) need one of those two,
+     * or the API answers `422 who_can_book_needs_seatlayer_checkout`. `$salesCloseAt` and
+     * `$autoEndAt` are epoch milliseconds or an ISO 8601 time with an offset.
+     *
+     * @param 'anyone'|'guests'|'both'|null $whoCanBook
+     * @param 'paid'|'free'|null $bookingMode
+     * @param 'seatlayer'|'integrator'|null $buyerCheckout
+     * @return array<string, mixed>
+     */
     public function create(
         string $chartId,
         ?string $name = null,
@@ -94,6 +108,11 @@ final class Events
         ?string $posterAssetId = null,
         ?string $mode = null,
         ?string $region = null,
+        int|string|null $salesCloseAt = null,
+        int|string|null $autoEndAt = null,
+        ?string $whoCanBook = null,
+        ?string $bookingMode = null,
+        ?string $buyerCheckout = null,
     ): array {
         EventHostingRegion::assert($region);
         $body = array_filter([
@@ -111,6 +130,11 @@ final class Events
             'posterAssetId' => $posterAssetId,
             'mode' => $mode,
             'region' => $region,
+            'salesCloseAt' => $salesCloseAt,
+            'autoEndAt' => $autoEndAt,
+            'whoCanBook' => $whoCanBook,
+            'bookingMode' => $bookingMode,
+            'buyerCheckout' => $buyerCheckout,
         ], static fn (mixed $v): bool => $v !== null);
 
         /** @var array<string, mixed> */
@@ -161,7 +185,13 @@ final class Events
     }
 
     /**
-     * @param array<string, mixed> $fields
+     * Change an event. Only the fields you give change, and null clears one that can be empty.
+     *
+     * `expectedEventRevision` refuses the change with `409 event_revision_conflict` when someone
+     * else changed the event first, and `notifyBuyers` true emails ticket holders about a new
+     * time or venue. `whoCanBook` and the fields after it are for guest lists.
+     *
+     * @param array{name?:string,description?:?string,startsAt?:?int,endsAt?:?int,doorsAt?:?int,timezone?:?string,venue?:?string,currency?:?string,locale?:?string,externalRef?:?string,salesOpenAt?:int|string|null,salesCloseAt?:int|string|null,autoEndAt?:int|string|null,sectionStates?:array<string,'open'|'closed'|'hidden'>,maxTicketsPerOrder?:?int,maxTicketsPerBuyer?:?int,membersOnly?:bool,expectedEventRevision?:int,notifyBuyers?:bool,whoCanBook?:'anyone'|'guests'|'both',seatChoice?:array<string,mixed>,guestLinks?:array<string,mixed>,parties?:array<string,mixed>,teamSeats?:'fixed'|'changeable',guestDates?:array<string,mixed>,guestInstructions?:array<string,string>}|array<string,mixed> $fields
      * @return array<string, mixed>
      */
     public function update(string $eventKey, array $fields): array
@@ -466,15 +496,27 @@ final class Events
     /**
      * Set an event's booking fee in minor units, or pass null to clear it. Sent once.
      *
+     * `$bookingFeeRule` makes the fee depend on the price or the ticket type: `percentBp` (500 is
+     * 5%), `lowestMinor`, `highestMinor` and `types`, all optional. `$bookingFeeMinor` is then the
+     * fixed part. Left out, a saved rule stays while the number does not change; `$clearRule` goes
+     * back to a fixed amount.
+     *
+     * @param array{percentBp?:?int,lowestMinor?:?int,highestMinor?:?int,types?:list<array{categoryKey:string,tierId?:?string,fixedMinor?:?int,percentBp?:?int}>|null}|null $bookingFeeRule
      * @return array<string, mixed>
      */
-    public function replaceEventBookingFee(string $eventKey, ?int $bookingFeeMinor): array
-    {
+    public function replaceEventBookingFee(
+        string $eventKey,
+        ?int $bookingFeeMinor,
+        ?array $bookingFeeRule = null,
+        bool $clearRule = false,
+    ): array {
+        $body = ['bookingFeeMinor' => $bookingFeeMinor];
+        if ($bookingFeeRule !== null || $clearRule) {
+            $body['bookingFeeRule'] = $clearRule ? null : $bookingFeeRule;
+        }
+
         /** @var array<string, mixed> */
-        return (array) $this->http->put(
-            '/v1/events/' . HttpClient::encode($eventKey) . '/booking-fee',
-            ['bookingFeeMinor' => $bookingFeeMinor],
-        );
+        return (array) $this->http->put('/v1/events/' . HttpClient::encode($eventKey) . '/booking-fee', $body);
     }
 
     /**
@@ -491,7 +533,10 @@ final class Events
     /**
      * Create a discount code for an event. Sent once.
      *
-     * @param array{code:string,kind:'percent'|'amount',percent?:int,amountMinor?:int,startsAt?:?int,endsAt?:?int,maxUses?:?int,active?:bool} $params
+     * `ticketTypes` limits the code to some ticket types, `minTickets` asks for a number of
+     * tickets in the order, and `oncePerCustomer` lets each buyer use it once.
+     *
+     * @param array{code:string,kind:'percent'|'amount',percent?:int,amountMinor?:int,startsAt?:?int,endsAt?:?int,maxUses?:?int,active?:bool,ticketTypes?:list<array{categoryKey:string,tierId?:?string}>|null,minTickets?:?int,oncePerCustomer?:bool} $params
      * @return array<string, mixed>
      */
     public function createEventDiscountCode(string $eventKey, array $params): array
@@ -506,7 +551,7 @@ final class Events
     /**
      * Change or pause a discount code. Sent once.
      *
-     * @param array{code?:string,kind?:'percent'|'amount',percent?:int,amountMinor?:int,startsAt?:?int,endsAt?:?int,maxUses?:?int,active?:bool,state?:'active'|'paused'} $params
+     * @param array{code?:string,kind?:'percent'|'amount',percent?:int,amountMinor?:int,startsAt?:?int,endsAt?:?int,maxUses?:?int,active?:bool,state?:'active'|'paused',ticketTypes?:list<array{categoryKey:string,tierId?:?string}>|null,minTickets?:?int,oncePerCustomer?:bool} $params
      * @return array<string, mixed>
      */
     public function updateEventDiscountCode(string $eventKey, string $codeId, array $params): array

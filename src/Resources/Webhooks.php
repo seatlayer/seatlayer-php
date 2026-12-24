@@ -30,7 +30,7 @@ final class Webhooks
     }
 
     /**
-     * @param array<string, mixed> $fields
+     * @param array<string, mixed> $fields Any of `url`, `events` and `disabled`.
      * @return array<string, mixed>
      */
     public function update(string $webhookId, array $fields): array
@@ -42,6 +42,23 @@ final class Webhooks
     public function delete(string $webhookId): mixed
     {
         return $this->http->delete('/v1/webhooks/' . HttpClient::encode($webhookId));
+    }
+
+    /**
+     * Send a test delivery and read what your address answered. Sent once.
+     *
+     * A webhook that waits for its first test, or that SeatLayer paused after too many failures,
+     * turns on when the test works.
+     *
+     * This is `verifyWebhook` in the API reference. It is not `verify` here, because
+     * `SeatLayer\Webhook::verify()` checks a delivery's signature.
+     *
+     * @return array<string, mixed>
+     */
+    public function sendTest(string $webhookId): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post('/v1/webhooks/' . HttpClient::encode($webhookId) . '/verify');
     }
 
     /**

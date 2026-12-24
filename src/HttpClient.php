@@ -263,14 +263,16 @@ final class HttpClient
      * Execute a non-POST mutation backed by the API's exact response replay.
      *
      * @param array<string, mixed>|null $body
+     * @param array<string, mixed>|null $query
      */
     public function mutationWithHeaderReplay(
         string $method,
         string $path,
         ?array $body = null,
         ?string $idempotencyKey = null,
+        ?array $query = null,
     ): mixed {
-        return $this->performRequest($method, $path, null, $body, true, $idempotencyKey);
+        return $this->performRequest($method, $path, $query, $body, true, $idempotencyKey);
     }
 
     /** @param array<string, mixed> $body */

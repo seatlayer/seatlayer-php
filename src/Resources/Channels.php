@@ -52,7 +52,16 @@ final class Channels
         return (array) $this->http->post($this->path($eventKey), $body, $idempotencyKey);
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * Change a channel's name, access, prices or closing time.
+     *
+     * `$priceOverrides` replaces the channel's own prices and needs `$expectedPricingVersion`,
+     * the `pricingVersion` you last read. `$salesEndAt` is epoch milliseconds or an ISO 8601 time
+     * with an offset; `$clearSalesEndAt` removes it.
+     *
+     * @param list<array{categoryKey:string,tierId:?string,price:int|float}>|null $priceOverrides
+     * @return array<string, mixed>
+     */
     public function updateChannel(
         string $eventKey,
         string $channelId,
@@ -60,17 +69,26 @@ final class Channels
         ?string $accessIntent = null,
         ?bool $acknowledgeLiveAccess = null,
         ?string $reason = null,
+        ?array $priceOverrides = null,
+        ?int $expectedPricingVersion = null,
+        int|string|null $salesEndAt = null,
+        bool $clearSalesEndAt = false,
     ): array {
+        $body = self::compact([
+            'name' => $name,
+            'accessIntent' => $accessIntent,
+            'acknowledgeLiveAccess' => $acknowledgeLiveAccess,
+            'reason' => $reason,
+            'priceOverrides' => $priceOverrides,
+            'expectedPricingVersion' => $expectedPricingVersion,
+            'salesEndAt' => $salesEndAt,
+        ]);
+        if ($clearSalesEndAt) {
+            $body['salesEndAt'] = null;
+        }
+
         /** @var array<string, mixed> */
-        return (array) $this->http->patch(
-            $this->path($eventKey, '/' . HttpClient::encode($channelId)),
-            self::compact([
-                'name' => $name,
-                'accessIntent' => $accessIntent,
-                'acknowledgeLiveAccess' => $acknowledgeLiveAccess,
-                'reason' => $reason,
-            ]),
-        );
+        return (array) $this->http->patch($this->path($eventKey, '/' . HttpClient::encode($channelId)), $body);
     }
 
     /**

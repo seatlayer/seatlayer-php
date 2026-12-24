@@ -18,6 +18,8 @@ final class Sessions
     public const CAPABILITIES = [
         'event:view',
         'event:block',
+        'event:categories:manage',
+        'event:tables:manage',
         'event:cancel',
         'event:reports',
         'event:channels:view',
@@ -81,7 +83,8 @@ final class Sessions
 
     /**
      * Mint a designer token so an organiser can edit a chart inside your own UI.
-     * Requires a chart id that already exists — create or copy one first.
+     * Requires a chart id that already exists — create or copy one first. `$locale` sets the
+     * Designer's language, for example `de`.
      *
      * @return array<string, mixed>
      * @param array<string, bool>|null $safeModeOptions
@@ -97,6 +100,7 @@ final class Sessions
         ?bool $canPublish = null,
         ?array $safeModeOptions = null,
         ?array $features = null,
+        ?string $locale = null,
     ): array {
         $body = array_filter([
             'workspaceId' => $workspaceId,
@@ -108,6 +112,7 @@ final class Sessions
             'canPublish' => $canPublish,
             'safeModeOptions' => $safeModeOptions,
             'features' => $features,
+            'locale' => $locale,
         ], static fn (mixed $v): bool => $v !== null);
 
         /** @var array<string, mixed> */
