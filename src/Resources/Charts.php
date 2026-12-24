@@ -198,4 +198,39 @@ final class Charts
         /** @var array<string, mixed> */
         return (array) $this->http->post('/v1/charts/' . HttpClient::encode($chartId) . '/publish');
     }
+
+    /**
+     * Start a job that adds seat-view panoramas to a chart draft from a CSV or JSON manifest.
+     *
+     * Sending the same manifest again for the same draft answers the job that is already there.
+     * Sent once.
+     *
+     * @param 'csv'|'json' $format
+     * @return array<string, mixed>
+     */
+    public function createPanoramaManifestJob(
+        string $chartId,
+        string $text,
+        string $format,
+        int $expectedUpdatedAt,
+    ): array {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post(
+            '/v1/charts/' . HttpClient::encode($chartId) . '/panorama-manifests',
+            ['text' => $text, 'format' => $format, 'expectedUpdatedAt' => $expectedUpdatedAt],
+        );
+    }
+
+    /**
+     * Read a panorama manifest job's state and rows.
+     *
+     * @return array<string, mixed>
+     */
+    public function retrievePanoramaManifestJob(string $chartId, string $jobId): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get(
+            '/v1/charts/' . HttpClient::encode($chartId) . '/panorama-manifests/' . HttpClient::encode($jobId),
+        );
+    }
 }

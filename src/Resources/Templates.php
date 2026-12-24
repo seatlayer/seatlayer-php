@@ -24,7 +24,8 @@ final class Templates
      * The API requires a JSON object even when no overrides are needed. This
      * resource therefore serializes the default as `{}`, rather than PHP's `[]`.
      *
-     * @param array<string, mixed> $fields Optional template overrides.
+     * @param array<string, mixed> $fields Optional: `name`, `workspaceId`, `version`, `sha256` and
+     *     `editedDoc`.
      * @return array<string, mixed>
      */
     public function instantiateTemplate(

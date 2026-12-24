@@ -257,6 +257,48 @@ $seatlayer->inventory->bookBestAvailable($eventKey, qty: 2, bookingRef: 'phone-1
 $seatlayer->inventory->boxOfficeBook($eventKey, ['A-1', 'A-2'], bookingRef: 'comp-14');
 ```
 
+## Guest lists and prices
+
+Put named guests on an event and give each one a personal link to choose their seats.
+`$seatlayer->guests` adds them one by one, from a file or from a tool that sends you rows, gives
+them seats, and tells you what changed. The event says who may book: `guests` (only the people on
+its list) or `both` (guests choose first, then everyone), with SeatLayer checkout or free bookings.
+
+```php
+$event = $seatlayer->events->create(
+    $chartId,
+    name: 'Members evening',
+    bookingMode: 'free',
+    whoCanBook: 'guests',
+)['meta'];
+
+$seatlayer->guests->addEventGuests(
+    $event['key'],
+    [['name' => 'Sarah', 'email' => 'sarah@example.com', 'seatsAllowed' => 2]],
+    send: 'email',   // SeatLayer emails each new guest their link
+);
+
+$chosen = $seatlayer->guests->listEventGuests($event['key'], status: 'chosen')['guests'];
+```
+
+Change what an event's tickets cost, or give single seats their own price. The revision you last
+read stops two writers overwriting each other.
+
+```php
+$pricing = $seatlayer->events->retrieveEventPricing($eventKey);
+$seatlayer->events->updateEventPricing(
+    $eventKey,
+    expectedRevision: $pricing['revision'],
+    categories: [['key' => 'stalls', 'price' => 45], ['key' => 'balcony', 'price' => 30]],   // every category, once
+);
+```
+
+`$seatlayer->events` also has group discounts (`replaceEventGroupDiscounts`), group bookings
+(`updateEventGroupBookings`), and the tickets scanned at the door (`listEventCheckIns`).
+`inventory->listBookingChanges` lists each new booking and cancellation once, and
+`inventory->putUpForResale` puts a booked seat back on the market.
+`customers->createCustomerHandoff` signs your own members in to their SeatLayer pages.
+
 ## Private and partner sales
 
 Channels reserve inventory for a partner, member group, presale, or other private allocation. A
@@ -377,19 +419,18 @@ use SeatLayer\WebhookVerificationException;
 $payload = file_get_contents('php://input');
 
 try {
-    $event = Webhook::verify(
+    $event = Webhook::verifyTimed(
         $payload,
-        $_SERVER['HTTP_X_SEATLAYER_SIGNATURE'] ?? null,
+        $_SERVER['HTTP_X_SEATLAYER_TIMED_SIGNATURE'] ?? null,
         getenv('SEATLAYER_WEBHOOK_SECRET'),
     );
 } catch (WebhookVerificationException) {
-    http_response_code(400);
+    http_response_code(401);
     return;
 }
 
-// The signed body carries `at`, but nothing enforces a freshness window, so a
-// captured delivery stays valid indefinitely. Deduplicate on occurrenceId:
-// this is your replay protection, not an optimisation.
+// SeatLayer sends an event again when your endpoint did not answer, so ignore
+// an occurrenceId you have already handled.
 if (alreadyProcessed($event['occurrenceId'])) {
     http_response_code(200);
     return;
@@ -398,6 +439,12 @@ if (alreadyProcessed($event['occurrenceId'])) {
 handle($event);
 http_response_code(200);
 ```
+
+`Webhook::verifyTimed` refuses a delivery signed more than five minutes ago, so a captured one
+cannot be sent to you again later. Set another limit with `toleranceSeconds`. `Webhook::verify`
+still checks the older `X-SeatLayer-Signature` header, which has no time in it.
+`$seatlayer->webhooks->sendTest($webhookId)` sends a test delivery to your address and returns what
+it answered.
 
 ## Errors
 
@@ -432,7 +479,7 @@ support requests.
 ## Reliability
 
 **Retries and idempotency.** Reads (`GET`/`HEAD`) retry connection failures, 408, 429 and 5xx with
-exponential backoff and full jitter; `Retry-After` wins when the server sends it. Forty-three
+exponential backoff and full jitter; `Retry-After` wins when the server sends it. Forty-nine
 mutations use exact header replay:
 
 - `charts->create`, `charts->copy`, `templates->instantiateTemplate`, `events->create`,
@@ -447,7 +494,10 @@ mutations use exact header replay:
   `refundSeasonPerformance`, `releaseSeasonLapsedOffers`, `createSeasonRenewalCheckout`, `setAsideSeasonBlock`, and `releaseSeasonBlock`;
 - `holders->updateHolder`, `holders->createHolderTransfer`, `holders->createHolderReturn`,
   `holders->createHolderRenewalCheckout`, `orders->refundEventOrder`, `orders->cancelEventOrder`, `eventSeries->createEventSeries`,
-  `eventSeries->addEventSeriesDates`, and `eventSeries->updateEventSeries`.
+  `eventSeries->addEventSeriesDates`, `eventSeries->updateEventSeries`;
+- `events->copy`, `guests->addEventGuests`, `guests->importEventGuests`,
+  `guests->sendEventGuestLinks`, `guests->remindEventGuests`, and
+  `guests->giveEventGuestsToPartner`.
 
 They generate an `Idempotency-Key` when absent and reuse that key across every attempt. You can
 supply a stable provisioning key instead:
@@ -494,19 +544,24 @@ occurrence, holder, order, reporting, outbox, and support operations.
 
 | Resource | Methods |
 | --- | --- |
-| `charts` | `list` `listAll` `create` `retrieve` `update` `delete` `copy` `archive` `unarchive` `publish` |
+| `charts` | `list` `listAll` `create` `retrieve` `update` `delete` `copy` `archive` `unarchive` `publish` `updateMetadata` `createPanoramaManifestJob` `retrievePanoramaManifestJob` |
 | `templates` | `instantiateTemplate` |
-| `events` | `list` `listAll` `create` `retrieve` `retrieveConfigurationBinding` `updateConfigurationBinding` `update` `delete` `updateChart` `close` `reopen` `archive` `retrieveHoldTtl` `updateHoldTtl` `listTicketReleases` `updateTicketReleases` `closeTicketRelease` `retrieveReport` `retrieveLog` `retrieveEventBuyerCheckout` `replaceEventBuyerCheckout` `retrieveEventPaymentGateway` `replaceEventPaymentGateway` `retrieveEventSalesReadiness` `preflightEventSales` `transitionEventSales` `retrieveEventBookingFee` `replaceEventBookingFee` `listEventDiscountCodes` `createEventDiscountCode` `updateEventDiscountCode` `endEventDiscountCode` `deleteEventDiscountCode` |
+| `events` | `list` `listAll` `create` `retrieve` `retrieveConfigurationBinding` `updateConfigurationBinding` `update` `delete` `updateChart` `close` `reopen` `archive` `retrieveHoldTtl` `updateHoldTtl` `listTicketReleases` `updateTicketReleases` `closeTicketRelease` `retrieveReport` `retrieveLog` `retrieveEventBuyerCheckout` `replaceEventBuyerCheckout` `retrieveEventPaymentGateway` `replaceEventPaymentGateway` `retrieveEventSalesReadiness` `preflightEventSales` `transitionEventSales` `retrieveEventBookingFee` `replaceEventBookingFee` `listEventDiscountCodes` `createEventDiscountCode` `updateEventDiscountCode` `endEventDiscountCode` `deleteEventDiscountCode` `updatePoster` `deletePoster` `unarchive` `end` `copy` `retrieveEventPricing` `updateEventPricing` `listSeatPrices` `updateSeatPrices` `deleteSeatPrices` `listEventGroupDiscounts` `replaceEventGroupDiscounts` `retrieveEventGroupBookings` `updateEventGroupBookings` `listEventGroups` `sendGroupLeaderLink` `listEventCheckIns` |
+| `guests` | `addEventGuests` `listEventGuests` `retrieveEventGuest` `updateEventGuest` `deleteEventGuest` `rotateEventGuestLink` `importEventGuests` `retrieveEventGuestSummary` `exportEventGuestsCsv` `retrieveEventGuestGroups` `replaceEventGuestGroups` `createEventGuestParty` `updateEventGuestParty` `deleteEventGuestParty` `deleteEventGuestPartyMember` `sendEventGuestLinks` `remindEventGuests` `releaseEventGuestSeats` `replaceEventGuestSeats` `giveEventGuestSeats` `giveEventGuestsBestSeats` `giveEventGuestsToPartner` `listEventGuestHistory` `listEventGuestSources` `createEventGuestSource` `updateEventGuestSource` `deleteEventGuestSource` `retrieveEventGuestSourceSample` `rotateEventGuestSourceHook` `listGuestEvents` |
 | `eventSeries` | `createEventSeries` `listEventSeries` `retrieveEventSeries` `addEventSeriesDates` `updateEventSeries` |
 | `orders` | `listOrders` `retrieveOrder` `listOrderTickets` `listEventOrders` `retrieveEventOrder` `exportEventOrdersCsv` `refundEventOrder` `cancelEventOrder` `resendEventOrderTickets` |
 | `holders` | `listCustomers` `retrieveHolder` `updateHolder` `revokeHolderSessions` `listHolderSeasons` `listHolderTickets` `retrieveHolderTicket` `createHolderTransfer` `listHolderTransfers` `cancelHolderTransfer` `acceptHolderTransfer` `createHolderReturn` `createHolderRenewalCheckout` `declineHolderRenewalOffer` |
-| `channels` | `listChannels` `createChannel` `updateChannel` `updateAssignments` `listAllocation` `retrieveAccessPreview` `retrieveReport` `pause` `unpause` `archive` `createBuyerAccessSession` `listBuyerAccessSessions` `revokeBuyerAccessSession` |
-| `inventory` | `hold` `holdBestAvailable` `bookBestAvailable` `extendHold` `retrieveHold` `release` `book` `boxOfficeBook` `unbook` `block` `unblock` `unblockAll` `retrieveAvailability` `updateAvailability` `listBookings` `retrieveBooking` |
+| `customers` | `createCustomerHandoff` `revokeCustomerHandoffs` |
+| `channels` | `listChannels` `createChannel` `updateChannel` `updateAssignments` `listAllocation` `retrieveAccessPreview` `retrieveReport` `pause` `unpause` `archive` `createBuyerAccessSession` `listBuyerAccessSessions` `revokeBuyerAccessSession` `createAccessLink` `listAccessLinks` `rotateAccessLink` `revokeAccessLink` |
+| `inventory` | `hold` `holdBestAvailable` `bookBestAvailable` `extendHold` `retrieveHold` `release` `book` `boxOfficeBook` `unbook` `block` `unblock` `unblockAll` `retrieveAvailability` `updateAvailability` `listBookings` `retrieveBooking` `blockBestAvailable` `putUpForResale` `removeFromResale` `listResaleListings` `retrieveResaleSummary` `listBookingChanges` |
 | `sessions` | `createManageSession` `revokeManageSession` `createDesignerSession` `revokeDesignerSession` |
-| `webhooks` | `list` `create` `update` `delete` `listDeliveries` |
+| `webhooks` | `list` `create` `update` `delete` `listDeliveries` `sendTest` `rotateSecret` `replayDelivery` |
 | `workspaces` | `list` `create` `retrieve` `update` |
-| `performanceGroups` | `list` `create` `retrieve` `delete` `activate` `close` `retrieveLifecycle` `createBuyerAccessSession` `listBuyerAccessSessions` `revokeBuyerAccessSession` `retrieveHold` `bookHold` `retrieveBooking` |
+| `performanceGroups` | `list` `create` `retrieve` `delete` `activate` `close` `retrieveLifecycle` `createBuyerAccessSession` `listBuyerAccessSessions` `revokeBuyerAccessSession` `retrieveHold` `bookHold` `retrieveBooking` `update` |
 | `seasons` | 90 operations for catalogue and Plan lifecycle, performances and packages, package prices, checkout tests, sales windows, buyer access and booking, holder imports, holders, season orders, renewals, hosted renewals and renewal checkouts, occurrence amendments, returns and reclaims, bulk refunds, lapsed-offer releases and jobs, reports and CSV exports, audit, outbox, and support export |
+
+The client itself has `retrieveMe()`, which checks the key and reads what it belongs to, and
+`ready()`.
 
 Full reference: [SeatLayer PHP server SDK guide](https://docs.seatlayer.io/server-sdk/php/)
 

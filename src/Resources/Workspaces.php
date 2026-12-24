@@ -47,7 +47,7 @@ final class Workspaces
      * The organisation's default workspace cannot be disabled — the API answers
      * 409 `default_workspace_required`. Promote another one first.
      *
-     * @param array<string, mixed> $fields
+     * @param array<string, mixed> $fields name, externalRef, status (`active` or `disabled`), isDefault (true) and/or defaultRegion
      * @return array<string, mixed>
      */
     public function update(string $workspaceId, array $fields): array

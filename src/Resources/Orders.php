@@ -17,7 +17,8 @@ final class Orders
      * List orders across events and seasons. `$from` and `$to` are epoch milliseconds.
      * `$holderRef` lists one holder's orders: the Season order with that id and renewals offered
      * to that reference. Each order carries `holderRef` and `customerId`; `buyer.email` is null
-     * for a box office sale taken without one.
+     * for a box office sale taken without one. `$email` finds a buyer's orders, and `$number` the
+     * one order with that number (`displayRef`, as on the ticket).
      *
      * @return array<string, mixed>
      */
@@ -30,12 +31,16 @@ final class Orders
         ?string $cursor = null,
         ?int $limit = null,
         ?string $holderRef = null,
+        ?string $email = null,
+        ?string $number = null,
     ): array {
         /** @var array<string, mixed> */
         return (array) $this->http->get('/v1/orders', array_filter([
             'eventKey' => $eventKey,
             'seasonKey' => $seasonKey,
             'holderRef' => $holderRef,
+            'email' => $email,
+            'number' => $number,
             'status' => $status,
             'from' => $from,
             'to' => $to,

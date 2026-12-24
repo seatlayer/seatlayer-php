@@ -44,7 +44,15 @@ final class PerformanceGroups
     /**
      * Create a draft run. The same idempotency key safely replays the original response.
      *
+     * `$inclusionMode` `flexible_dates` lets a buyer choose some of the dates; the default sells
+     * the whole run. `$selectionMode` is the same seat on every date or a seat for each.
+     * `$checkoutMode` `seatlayer` lets SeatLayer checkout sell it.
+     *
      * @param list<string> $eventKeys
+     * @param 'fixed'|'flexible_dates'|null $inclusionMode
+     * @param 'same_seat'|'per_performance'|null $selectionMode
+     * @param 'private'|'unlisted'|'public'|null $audience
+     * @param 'seatlayer'|'integrator'|null $checkoutMode
      * @return array<string, mixed>
      */
     public function create(
@@ -52,11 +60,20 @@ final class PerformanceGroups
         array $eventKeys,
         ?string $externalRef = null,
         ?string $idempotencyKey = null,
+        ?string $inclusionMode = null,
+        ?string $selectionMode = null,
+        ?string $audience = null,
+        ?string $checkoutMode = null,
     ): array {
-        $body = ['name' => $name, 'eventKeys' => $eventKeys];
-        if ($externalRef !== null) {
-            $body['externalRef'] = $externalRef;
-        }
+        $body = array_filter([
+            'name' => $name,
+            'eventKeys' => $eventKeys,
+            'externalRef' => $externalRef,
+            'inclusionMode' => $inclusionMode,
+            'selectionMode' => $selectionMode,
+            'audience' => $audience,
+            'checkoutMode' => $checkoutMode,
+        ], static fn (mixed $value): bool => $value !== null);
 
         /** @var array<string, mixed> */
         return (array) $this->http->postWithHeaderReplay('/v1/performance-groups', $body, $idempotencyKey);
@@ -67,6 +84,21 @@ final class PerformanceGroups
     {
         /** @var array<string, mixed> */
         return (array) $this->http->get(self::path($performanceGroupKey));
+    }
+
+    /**
+     * Update a performance group's name and sales settings.
+     *
+     * The expected revision stops two writers overwriting each other. Sent once. Pass `null` for
+     * `externalRef` or `checkoutMode` to clear it.
+     *
+     * @param array{expectedRevision:int,name?:string,externalRef?:?string,selectionMode?:'same_seat'|'per_performance',audience?:'private'|'unlisted'|'public',salesState?:'closed'|'open'|'paused',checkoutMode?:'seatlayer'|'integrator'|null} $params
+     * @return array<string, mixed>
+     */
+    public function update(string $performanceGroupKey, array $params): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->patch(self::path($performanceGroupKey), $params);
     }
 
     /** Delete a draft only; activated runs remain available for audit. */

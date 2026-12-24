@@ -6,8 +6,10 @@ namespace SeatLayer;
 
 use SeatLayer\Resources\Charts;
 use SeatLayer\Resources\Channels;
+use SeatLayer\Resources\Customers;
 use SeatLayer\Resources\Events;
 use SeatLayer\Resources\EventSeries;
+use SeatLayer\Resources\Guests;
 use SeatLayer\Resources\Holders;
 use SeatLayer\Resources\Inventory;
 use SeatLayer\Resources\Orders;
@@ -31,6 +33,8 @@ final class SeatLayer
     public readonly Events $events;
     public readonly EventSeries $eventSeries;
     public readonly Holders $holders;
+    public readonly Customers $customers;
+    public readonly Guests $guests;
     public readonly Inventory $inventory;
     public readonly Orders $orders;
     public readonly PerformanceGroups $performanceGroups;
@@ -63,6 +67,8 @@ final class SeatLayer
         $this->events = new Events($this->http);
         $this->eventSeries = new EventSeries($this->http);
         $this->holders = new Holders($this->http);
+        $this->customers = new Customers($this->http);
+        $this->guests = new Guests($this->http);
         $this->inventory = new Inventory($this->http);
         $this->orders = new Orders($this->http);
         $this->performanceGroups = new PerformanceGroups($this->http);
@@ -77,6 +83,17 @@ final class SeatLayer
     public function ready(bool $deep = false): mixed
     {
         return $this->http->get('/health/ready', $deep ? ['deep' => '1'] : null);
+    }
+
+    /**
+     * Check the secret key and read the organization, mode and scopes it belongs to.
+     *
+     * @return array<string, mixed>
+     */
+    public function retrieveMe(): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get('/v1/me');
     }
 
     /**

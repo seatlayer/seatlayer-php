@@ -90,7 +90,10 @@ final class Seasons
     }
 
     /**
-     * @param array{eventKeys?:list<string>,sourcePerformanceGroupKeys?:list<string>} $selection
+     * Check whether these dates can make a Season; it never changes one. Without `workspaceId` it
+     * checks in the dates' own workspace.
+     *
+     * @param array{eventKeys?:list<string>,sourcePerformanceGroupKeys?:list<string>,workspaceId?:string} $selection
      * @return array<string, mixed>
      */
     public function validateSeason(array $selection): array
@@ -105,9 +108,10 @@ final class Seasons
      * turns season seats on for this Season; the default is `per_hold`, and anything else answers
      * `422 invalid_inventory_mode`. Every Season answer carries `inventoryMode`: how the season's
      * seats are decided, `block` once season seats are turned on for it (`inventoryMode: "block"`
-     * on create or update) or it sells from its block, else `per_hold`.
+     * on create or update) or it sells from its block, else `per_hold`. Without `workspaceId` the
+     * Season is made in its dates' own workspace.
      *
-     * @param array{name:string,edition?:?string,eventKeys?:list<string>,sourcePerformanceGroupKeys?:list<string>,singleTickets?:bool,inventoryMode?:'block'|'per_hold'} $params
+     * @param array{name:string,edition?:?string,eventKeys?:list<string>,sourcePerformanceGroupKeys?:list<string>,singleTickets?:bool,inventoryMode?:'block'|'per_hold',workspaceId?:string} $params
      * @return array<string, mixed>
      */
     public function createSeason(array $params, ?string $idempotencyKey = null): array
@@ -136,13 +140,14 @@ final class Seasons
      * the rare case it is there, says why the `season_singles` job could not start: the change
      * still stands, and sending `singleTickets` true again opens any date still not open. A
      * retry with the same `expectedRevision` and Idempotency-Key is not applied twice.
+     * `singleTicketsAt` turns them on by itself at an ISO 8601 time with an offset; null cancels it.
      * `inventoryMode` `block` turns season seats on for this Season; `per_hold` turns them off
      * again, refused with `409 season_block_exists` once seats are set aside. It does not change
      * the Season's `revision`. Refused with `409 season_block_packages` (more than one package),
      * `409 season_block_on_sale` (sales already opened without season seats),
      * `409 season_not_draft_or_active`, or `422 invalid_inventory_mode`.
      *
-     * @param array{expectedRevision:int,name?:string,edition?:?string,checkoutMode?:'seatlayer'|'server',transferCutoffHours?:?int,returnCutoffHours?:?int,audience?:'embed_only'|'public',singleTickets?:bool,inventoryMode?:'block'|'per_hold'} $params
+     * @param array{expectedRevision:int,name?:string,edition?:?string,checkoutMode?:'seatlayer'|'server',transferCutoffHours?:?int,returnCutoffHours?:?int,audience?:'embed_only'|'public',singleTickets?:bool,inventoryMode?:'block'|'per_hold',singleTicketsAt?:?string} $params
      * @return array<string, mixed>
      */
     public function updateSeason(string $seasonKey, array $params, ?string $idempotencyKey = null): array
@@ -286,7 +291,11 @@ final class Seasons
     /**
      * This show-once credential mint is deliberately single-attempt.
      *
-     * @param array{allowedOrigin:string,includePublic:bool,expiresInSeconds?:int,maxQuantity?:?int,buyerRef?:?string} $params
+     * `planActivationId` picks the package when more than one is published, and `purpose`
+     * `rehearsal` tries the sale before it opens. `buyerEmail` and `buyerName` prefill SeatLayer
+     * checkout.
+     *
+     * @param array{allowedOrigin:string,includePublic:bool,expiresInSeconds?:int,maxQuantity?:?int,buyerRef?:?string,planActivationId?:string,purpose?:'sale'|'rehearsal',buyerEmail?:?string,buyerName?:?string} $params
      * @return array<string, mixed>
      */
     public function createSeasonBuyerAccessSession(string $seasonKey, array $params): array
@@ -508,10 +517,14 @@ final class Seasons
         );
     }
 
-    /** @return array<string, mixed> */
-    public function listSeasonOccurrences(string $seasonKey): array
+    /**
+     * List a package's dates; name `$planActivationId` when several are published.
+     *
+     * @return array<string, mixed>
+     */
+    public function listSeasonOccurrences(string $seasonKey, ?string $planActivationId = null): array
     {
-        return $this->get($seasonKey, '/occurrences');
+        return $this->get($seasonKey, '/occurrences', ['planActivationId' => $planActivationId]);
     }
 
     /**
@@ -525,8 +538,11 @@ final class Seasons
      * replaced: `409 performance_cancelled`. On a season-seats season, a `cancel` first takes the
      * date off every season seat: while that finishes the answer is a `202` (check with
      * `Seasons::isDateLeavePending()`); send the same request again to read the amendment.
+     * `notifyCustomers` true emails everyone with a ticket for the date about a `cancel`, a
+     * `postpone` or a new time; it is off by default, except for the new time of a date whose
+     * `postpone` was emailed.
      *
-     * @param array{eventKey:string,kind:'reschedule'|'replace'|'cancel_exception'|'postpone'|'cancel',startsAt?:int,name?:string,planActivationId?:string,refund?:'none'|'per_date',reason?:string} $params
+     * @param array{eventKey:string,kind:'reschedule'|'replace'|'cancel_exception'|'postpone'|'cancel',startsAt?:int,name?:string,planActivationId?:string,eventKeys?:list<string>,refund?:'none'|'per_date',reason?:string,notifyCustomers?:bool} $params
      * @return array<string, mixed>
      */
     public function createSeasonAmendment(
@@ -578,10 +594,16 @@ final class Seasons
         ], static fn (mixed $value): bool => $value !== null));
     }
 
-    /** @return array<string, mixed> */
-    public function listSeasonOutbox(string $seasonKey): array
+    /**
+     * List the newest 100 Season events. `$state` `undelivered` lists every one not delivered yet,
+     * 50 a page; read the next page with the answer's `nextCursor`.
+     *
+     * @param 'undelivered'|null $state
+     * @return array<string, mixed>
+     */
+    public function listSeasonOutbox(string $seasonKey, ?string $state = null, ?string $cursor = null): array
     {
-        return $this->get($seasonKey, '/outbox');
+        return $this->get($seasonKey, '/outbox', ['state' => $state, 'cursor' => $cursor]);
     }
 
     /** @return array<string, mixed> */
@@ -614,8 +636,10 @@ final class Seasons
      * it with `retrieveSeasonBulkJob()`, whose `summary` has the same counts when it completes.
      * Retried safely with one Idempotency-Key, which answers the same import or job. It can
      * refuse with `409 job_mismatch`, `503 job_busy` or `503 season_not_configured`.
+     * `packageMap` says which new package each old one renews into, by plan activation id, when
+     * the Season sells more than one.
      *
-     * @param array{sourceSeasonId:string,successorPlanActivationId:string,dryRun?:bool} $params
+     * @param array{sourceSeasonId:string,successorPlanActivationId:string,dryRun?:bool,packageMap?:array<string,string>} $params
      * @return array<string, mixed>
      */
     public function createSeasonHolderImportFromSeason(
@@ -642,9 +666,10 @@ final class Seasons
     }
 
     /**
-     * Create performances inside a draft Season from a repeat rule.
+     * Create performances inside a draft Season from a repeat rule. With `attachToPlanKeys` on a
+     * published Season, `notifyCustomers` true emails each holder who gets a ticket for the dates.
      *
-     * @param array{titlePattern:string,timezone:string,repeat:'none'|'daily'|'weekly'|'biweekly'|'dates',firstStartsAt?:int|float,count?:int,dates?:list<int|float>,venue?:?string,durationMinutes?:?int,region?:string,attachToPlanKeys?:list<string>} $params
+     * @param array{titlePattern:string,timezone:string,repeat:'none'|'daily'|'weekly'|'biweekly'|'dates',firstStartsAt?:int|float,count?:int,dates?:list<int|float>,venue?:?string,durationMinutes?:?int,region?:string,attachToPlanKeys?:list<string>,notifyCustomers?:bool} $params
      * @return array<string, mixed>
      */
     public function createSeasonPerformances(
@@ -808,7 +833,8 @@ final class Seasons
     }
 
     /**
-     * Add a performance to a published package and extend its allocations.
+     * Add a performance to a published package and extend its allocations. `$notifyCustomers` true
+     * emails each holder who gets a ticket for the date.
      *
      * @return array<string, mixed>
      */
@@ -817,17 +843,24 @@ final class Seasons
         string $planKey,
         string $eventKey,
         ?string $idempotencyKey = null,
+        ?bool $notifyCustomers = null,
     ): array {
+        $body = ['eventKey' => $eventKey];
+        if ($notifyCustomers !== null) {
+            $body['notifyCustomers'] = $notifyCustomers;
+        }
+
         /** @var array<string, mixed> */
         return (array) $this->http->postWithHeaderReplay(
             self::path($seasonKey, '/plans/' . HttpClient::encode($planKey) . '/performances'),
-            ['eventKey' => $eventKey],
+            $body,
             $idempotencyKey,
         );
     }
 
     /**
      * Remove a performance from a published package and release its allocations.
+     * `$notifyCustomers` true emails each holder whose ticket for the date stops working.
      *
      * @return array<string, mixed>
      */
@@ -836,6 +869,7 @@ final class Seasons
         string $planKey,
         string $eventKey,
         ?string $idempotencyKey = null,
+        ?bool $notifyCustomers = null,
     ): array {
         /** @var array<string, mixed> */
         return (array) $this->http->mutationWithHeaderReplay(
@@ -846,6 +880,7 @@ final class Seasons
             ),
             null,
             $idempotencyKey,
+            $notifyCustomers === null ? null : ['notifyCustomers' => $notifyCustomers ? 'true' : 'false'],
         );
     }
 

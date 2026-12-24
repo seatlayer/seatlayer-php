@@ -64,9 +64,11 @@ final class Inventory
      *
      * The picker is the one the buyer widget uses, so a phone order and a web
      * order get the same answer for the same inventory. `qty` above the server cap
-     * is clamped, not rejected.
+     * is clamped, not rejected. `$nearLabels` picks seats close to these ones, and
+     * `$preferAisle` starts from the aisle.
      *
      * @param list<string>|null $channelIds
+     * @param list<string>|null $nearLabels
      * @return array<string, mixed>
      */
     public function holdBestAvailable(
@@ -79,6 +81,8 @@ final class Inventory
         ?array $channelIds = null,
         ?bool $ignoreChannelRestrictions = null,
         ?string $reason = null,
+        ?array $nearLabels = null,
+        ?bool $preferAisle = null,
     ): array {
         $body = array_filter([
             'qty' => $qty,
@@ -88,6 +92,8 @@ final class Inventory
             'channelIds' => $channelIds,
             'ignoreChannelRestrictions' => $ignoreChannelRestrictions,
             'reason' => $reason,
+            'nearLabels' => $nearLabels,
+            'preferAisle' => $preferAisle,
         ], static fn (mixed $v): bool => $v !== null);
 
         /** @var array<string, mixed> */
@@ -98,9 +104,11 @@ final class Inventory
      * Pick and book in one call — the box-office shape.
      *
      * Prefer this over hold-then-book when payment is already taken: a failure
-     * between two calls would strand inventory until the TTL expired.
+     * between two calls would strand inventory until the TTL expired. `$nearLabels` picks seats
+     * close to these ones, and `$preferAisle` starts from the aisle.
      *
      * @param list<string>|null $channelIds
+     * @param list<string>|null $nearLabels
      * @return array<string, mixed>
      */
     public function bookBestAvailable(
@@ -113,6 +121,8 @@ final class Inventory
         ?array $channelIds = null,
         ?bool $ignoreChannelRestrictions = null,
         ?string $reason = null,
+        ?array $nearLabels = null,
+        ?bool $preferAisle = null,
     ): array {
         $body = array_filter([
             'qty' => $qty,
@@ -122,6 +132,8 @@ final class Inventory
             'channelIds' => $channelIds,
             'ignoreChannelRestrictions' => $ignoreChannelRestrictions,
             'reason' => $reason,
+            'nearLabels' => $nearLabels,
+            'preferAisle' => $preferAisle,
         ], static fn (mixed $v): bool => $v !== null);
 
         /** @var array<string, mixed> */
@@ -178,6 +190,11 @@ final class Inventory
     }
 
     /**
+     * Book held seats, or seats by label.
+     *
+     * `$blockRef` books seats you set aside with `blockBestAvailable()`: send it with `$labels`
+     * and without `$holdId`.
+     *
      * @param list<string>|null $labels
      * @param list<string>|null $channelIds
      * @return array<string, mixed>
@@ -191,6 +208,7 @@ final class Inventory
         ?array $channelIds = null,
         ?bool $ignoreChannelRestrictions = null,
         ?string $reason = null,
+        ?string $blockRef = null,
     ): array {
         $body = array_filter([
             'holdId' => $holdId,
@@ -199,6 +217,7 @@ final class Inventory
             'channelIds' => $channelIds,
             'ignoreChannelRestrictions' => $ignoreChannelRestrictions,
             'reason' => $reason,
+            'blockRef' => $blockRef,
         ], static fn (mixed $v): bool => $v !== null);
 
         /** @var array<string, mixed> */
@@ -237,16 +256,22 @@ final class Inventory
     }
 
     /**
-     * Hold inventory back from sale (house seats, production holds).
+     * Hold inventory back from sale (house seats, production holds). `$reason` is kept in the
+     * event's log, up to 280 characters.
      *
      * @param list<string> $labels
      */
-    public function block(string $eventKey, array $labels, ?int $releaseAt = null): mixed
-    {
-        return $this->http->post(
-            $this->path($eventKey, '/block'),
-            ['labels' => $labels, 'releaseAt' => $releaseAt],
-        );
+    public function block(
+        string $eventKey,
+        array $labels,
+        ?int $releaseAt = null,
+        ?string $reason = null,
+    ): mixed {
+        return $this->http->post($this->path($eventKey, '/block'), array_filter([
+            'labels' => $labels,
+            'releaseAt' => $releaseAt,
+            'reason' => $reason,
+        ], static fn (mixed $v): bool => $v !== null));
     }
 
     /** @param list<string> $labels */
@@ -258,6 +283,21 @@ final class Inventory
     public function unblockAll(string $eventKey): mixed
     {
         return $this->http->post($this->path($eventKey, '/unblock-all'));
+    }
+
+    /**
+     * Pick the best free objects and block them until a set time.
+     *
+     * Sent once. Times are epoch milliseconds. Send the same `blockRef` with the labels to book
+     * these seats later.
+     *
+     * @param array{qty:int,releaseAt:int,blockRef:string,categoryKey?:string,zoneId?:string,nearLabels?:list<string>,preferAisle?:bool,channelIds?:list<string>,ignoreChannelRestrictions?:bool,reason?:string} $params
+     * @return array<string, mixed>
+     */
+    public function blockBestAvailable(string $eventKey, array $params): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post($this->path($eventKey, '/best-available-block'), $params);
     }
 
     public function retrieveAvailability(string $eventKey): mixed
@@ -274,6 +314,9 @@ final class Inventory
     /**
      * One page of inventory booking lifecycles, newest first.
      *
+     * `$channel` is a sales channel's id, or `public` for seats sold with no channel. `$from` and
+     * `$to` bound the booking time, in epoch milliseconds.
+     *
      * @return array<string, mixed>
      */
     public function listBookings(
@@ -282,6 +325,9 @@ final class Inventory
         ?string $state = null,
         ?int $limit = null,
         ?string $cursor = null,
+        ?string $channel = null,
+        ?int $from = null,
+        ?int $to = null,
     ): array {
         /** @var array<string, mixed> */
         return (array) $this->http->get($this->path($eventKey, '/bookings'), [
@@ -289,6 +335,9 @@ final class Inventory
             'state' => $state,
             'limit' => $limit,
             'cursor' => $cursor,
+            'channel' => $channel,
+            'from' => $from,
+            'to' => $to,
         ]);
     }
 
@@ -299,6 +348,86 @@ final class Inventory
 
         /** @var array<string, mixed> */
         return (array) $this->http->get($this->path($eventKey, '/bookings/' . HttpClient::encode($ref)));
+    }
+
+    /**
+     * Put booked objects up for resale. Sent once.
+     *
+     * @param list<string> $objects
+     * @return array<string, mixed>
+     */
+    public function putUpForResale(string $eventKey, array $objects, ?string $listingId = null): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->put(
+            $this->path($eventKey, '/actions/put-up-for-resale'),
+            array_filter([
+                'objects' => $objects,
+                'listingId' => $listingId,
+            ], static fn (mixed $value): bool => $value !== null),
+        );
+    }
+
+    /**
+     * Take objects off the resale market. Sent once.
+     *
+     * @param list<string> $objects
+     * @return array<string, mixed>
+     */
+    public function removeFromResale(string $eventKey, array $objects): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->put(
+            $this->path($eventKey, '/actions/remove-from-resale'),
+            ['objects' => $objects],
+        );
+    }
+
+    /**
+     * List the objects on the resale market now.
+     *
+     * @return array<string, mixed>
+     */
+    public function listResaleListings(string $eventKey): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get($this->path($eventKey, '/resale-listings'));
+    }
+
+    /**
+     * Count the resale market, and the seats resold since a time.
+     *
+     * Times are epoch milliseconds.
+     *
+     * @return array<string, mixed>
+     */
+    public function retrieveResaleSummary(string $eventKey, ?int $since = null): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get(
+            $this->path($eventKey, '/resale-summary'),
+            array_filter(['since' => $since], static fn (mixed $value): bool => $value !== null),
+        );
+    }
+
+    /**
+     * List booking and cancellation activity after a checkpoint, oldest first.
+     *
+     * Keep the `checkpoint` of one answer and send it as `$after` the next time to read only what
+     * is new.
+     *
+     * @return array<string, mixed>
+     */
+    public function listBookingChanges(string $eventKey, ?int $after = null, ?int $limit = null): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get(
+            $this->path($eventKey, '/booking-changes'),
+            array_filter([
+                'after' => $after,
+                'limit' => $limit,
+            ], static fn (mixed $value): bool => $value !== null),
+        );
     }
 
     private static function normaliseBookingRef(?string $bookingRef): string

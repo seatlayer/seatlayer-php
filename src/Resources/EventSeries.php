@@ -84,7 +84,7 @@ final class EventSeries
     }
 
     /**
-     * Change the name, prices or sales of every upcoming date.
+     * Change the name, prices, sales or listing of every upcoming date.
      *
      * `prices.categories` takes only the categories whose price changes (for a tiered category,
      * only the tiers sent). Every price left out keeps each date's own value.
@@ -93,7 +93,11 @@ final class EventSeries
      * (`season_date_cancelled`), counted in the job's `failed` but not in `failedDates`, which
      * are the dates that could not be made.
      *
-     * @param array{name?:string,prices?:array{categories:non-empty-list<array{key:string,price?:int|float|null,tiers?:list<array{id:string,price:int|float}>}>},sales?:'on'|'off'} $params
+     * `salesOpenAt` opens sales on every upcoming date at that time instead: epoch milliseconds or
+     * an ISO 8601 time with an offset, null to remove it, and not together with `sales`. `website`
+     * `on` or `off` shows the series on your SeatLayer website or keeps it off.
+     *
+     * @param array{name?:string,prices?:array{categories:non-empty-list<array{key:string,price?:int|float|null,tiers?:list<array{id:string,price:int|float}>}>},sales?:'on'|'off',salesOpenAt?:int|string|null,website?:'on'|'off'} $params
      * @return array<string, mixed>
      */
     public function updateEventSeries(string $eventKey, array $params, ?string $idempotencyKey = null): array
