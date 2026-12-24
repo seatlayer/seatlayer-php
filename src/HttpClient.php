@@ -14,12 +14,24 @@ namespace SeatLayer;
  */
 final class HttpClient
 {
+    /** This package's version, sent in the User-Agent. A test keeps it equal to the changelog. */
+    public const VERSION = '0.11.0';
+
     public const DEFAULT_BASE_URL = 'https://api.seatlayer.io';
     public const DEFAULT_MAX_RETRIES = 3;
     public const DEFAULT_TIMEOUT = 30.0;
 
     /** The API's own charset for Idempotency-Key. */
-    private const IDEMPOTENCY_KEY_PATTERN = '/^[A-Za-z0-9._:-]{1,128}$/';
+    private const IDEMPOTENCY_KEY_PATTERN = '/\A[A-Za-z0-9._:-]{1,128}\z/';
+
+    /**
+     * The longest Retry-After the client sleeps through on its own, in seconds. A
+     * rate-limit window rolls over within a minute. A longer wait goes back to the
+     * caller as the error, which carries the number, instead of blocking a request
+     * handler for it.
+     */
+    private const MAX_RATE_LIMIT_WAIT = 60.0;
+    private const MAX_UNAVAILABLE_WAIT = 10.0;
 
     public readonly string $baseUrl;
 
@@ -28,6 +40,11 @@ final class HttpClient
 
     /** @var null|callable(string, string, array<string, string>, ?string, float): array{status:int, body:string, headers:array<string,string>} */
     private $transport;
+
+    /** Kept between requests, because it holds the open connection. */
+    private ?\CurlHandle $curl = null;
+
+    private int $curlProcess = 0;
 
     /**
      * @param null|callable(string, string, array<string, string>, ?string, float): array{status:int, body:string, headers:array<string,string>} $transport
@@ -112,7 +129,7 @@ final class HttpClient
             'Authorization' => 'Bearer ' . $this->secretKey,
             // Errors are JSON even on a text route, so a text read accepts both.
             'Accept' => $rawText ? 'text/csv, application/json' : 'application/json',
-            'User-Agent' => 'seatlayer-php',
+            'User-Agent' => 'seatlayer-php/' . self::VERSION,
         ];
 
         $payload = null;
@@ -132,11 +149,11 @@ final class HttpClient
         $lastError = null;
         for ($attempt = 0; $attempt < $attemptLimit; $attempt++) {
             try {
-                $response = $this->send($method, $url, $headers, $payload);
+                $response = $this->send($method, $url, $headers, $payload, $read || $headerReplay);
             } catch (ConnectionException $error) {
                 $lastError = $error;
                 if ($attempt < $attemptLimit - 1) {
-                    self::sleepSeconds(self::backoffSeconds($attempt, null));
+                    self::sleepSeconds(self::jitterSeconds($attempt));
                     continue;
                 }
                 throw $error;
@@ -151,7 +168,15 @@ final class HttpClient
                     return null;
                 }
 
-                return json_decode($response['body'], true, 512, JSON_THROW_ON_ERROR);
+                try {
+                    return json_decode($response['body'], true, 512, JSON_THROW_ON_ERROR);
+                } catch (\JsonException $error) {
+                    throw new ConnectionException(
+                        sprintf('%s %s answered %d with a body that is not JSON.', $method, $path, $status),
+                        0,
+                        $error,
+                    );
+                }
             }
 
             $decoded = json_decode($response['body'], true);
@@ -160,15 +185,18 @@ final class HttpClient
             $retryAfter = self::parseRetryAfter($response['headers'], $errorBody);
 
             if (self::isRetryableStatus($status) && $attempt < $attemptLimit - 1) {
-                self::sleepSeconds(self::backoffSeconds($attempt, $status === 429 ? $retryAfter : null));
-                continue;
+                $delay = self::retryDelay($status, $attempt, $retryAfter);
+                if ($delay !== null) {
+                    self::sleepSeconds($delay);
+                    continue;
+                }
             }
 
             throw SeatLayerException::fromResponse(
                 $status,
                 $errorBody,
                 $response['headers']['x-request-id'] ?? null,
-                $retryAfter,
+                $retryAfter ?? 1.0,
             );
         }
 
@@ -292,25 +320,27 @@ final class HttpClient
 
     /**
      * @param array<string, string> $headers
+     * @param bool $resendable whether the request is safe to send twice
      * @return array{status:int, body:string, headers:array<string,string>}
      */
-    private function send(string $method, string $url, array $headers, ?string $payload): array
+    private function send(string $method, string $url, array $headers, ?string $payload, bool $resendable): array
     {
         if ($this->transport !== null) {
             return ($this->transport)($method, $url, $headers, $payload, $this->timeout);
         }
 
-        $handle = curl_init();
-        if ($handle === false) {
-            throw new ConnectionException('Could not initialise a curl handle.');
-        }
-
+        $handle = $this->curlHandle();
         $responseHeaders = [];
         curl_setopt_array($handle, [
             CURLOPT_URL => $url,
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => (int) ceil($this->timeout),
+            // Every encoding this curl can read, so long lists travel compressed.
+            CURLOPT_ENCODING => '',
+            // curl sends a request again on its own when a kept connection turns out to
+            // be closed. Only one that is safe to send twice may use a kept connection.
+            CURLOPT_FRESH_CONNECT => !$resendable,
             CURLOPT_HTTPHEADER => array_map(
                 static fn (string $name, string $value): string => $name . ': ' . $value,
                 array_keys($headers),
@@ -330,17 +360,36 @@ final class HttpClient
         }
 
         $body = curl_exec($handle);
-        if ($body === false) {
-            $message = curl_error($handle);
-            curl_close($handle);
-
-            throw new ConnectionException(sprintf('Request to %s %s failed: %s', $method, $url, $message));
+        $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+        // A cut error answer still has its status, which says more than the cut does.
+        $cutError = curl_errno($handle) === CURLE_PARTIAL_FILE && $status >= 400;
+        if ($body === false && !$cutError) {
+            throw new ConnectionException(
+                sprintf('Request to %s %s failed: %s', $method, $url, curl_error($handle)),
+            );
         }
 
-        $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-        curl_close($handle);
-
         return ['status' => $status, 'body' => is_string($body) ? $body : '', 'headers' => $responseHeaders];
+    }
+
+    /** One handle for the client's life: opening a TLS connection costs more than most reads. */
+    private function curlHandle(): \CurlHandle
+    {
+        // A forked worker must not write to its parent's connection.
+        if ($this->curl !== null && $this->curlProcess === getmypid()) {
+            curl_reset($this->curl);
+
+            return $this->curl;
+        }
+
+        $handle = curl_init();
+        if ($handle === false) {
+            throw new ConnectionException('Could not initialise a curl handle.');
+        }
+        $this->curl = $handle;
+        $this->curlProcess = (int) getmypid();
+
+        return $handle;
     }
 
     /**
@@ -353,17 +402,27 @@ final class HttpClient
         return $status === 429 || $status === 408 || ($status >= 500 && $status < 600);
     }
 
-    private static function backoffSeconds(int $attempt, ?float $retryAfter): float
+    /**
+     * Exponential with full jitter, so a fleet of workers limited at the same moment
+     * does not retry in lockstep and re-limit itself.
+     */
+    private static function jitterSeconds(int $attempt): float
     {
-        // The server's instruction wins — it knows when the window rolls over.
-        if ($retryAfter !== null) {
-            return $retryAfter;
-        }
-        // Otherwise exponential with full jitter, so a fleet of workers limited at
-        // the same moment does not retry in lockstep and re-limit itself.
-        $ceiling = min(8.0, 0.25 * (2 ** $attempt));
+        return (mt_rand() / mt_getrandmax()) * min(8.0, 0.25 * (2 ** $attempt));
+    }
 
-        return (mt_rand() / mt_getrandmax()) * $ceiling;
+    /**
+     * How long to wait before the next attempt, or null when the server asked for more
+     * than the client waits: an earlier attempt could not succeed.
+     */
+    private static function retryDelay(int $status, int $attempt, ?float $retryAfter): ?float
+    {
+        if ($retryAfter === null) {
+            return $status === 429 ? 1.0 : self::jitterSeconds($attempt);
+        }
+        $longest = $status === 429 ? self::MAX_RATE_LIMIT_WAIT : self::MAX_UNAVAILABLE_WAIT;
+
+        return $retryAfter <= $longest ? $retryAfter : null;
     }
 
     private static function sleepSeconds(float $seconds): void
@@ -372,10 +431,12 @@ final class HttpClient
     }
 
     /**
+     * Seconds the server asked for, or null when it did not say.
+     *
      * @param array<string, string> $headers
      * @param array<string, mixed> $body
      */
-    private static function parseRetryAfter(array $headers, array $body): float
+    private static function parseRetryAfter(array $headers, array $body): ?float
     {
         $header = $headers['retry-after'] ?? null;
         if ($header !== null && is_numeric($header) && (float) $header >= 0) {
@@ -384,7 +445,7 @@ final class HttpClient
         // Fall back to the JSON field for routes that predate the headers.
         $field = $body['retryAfterSeconds'] ?? null;
 
-        return is_int($field) || is_float($field) ? (float) $field : 1.0;
+        return (is_int($field) || is_float($field)) && $field >= 0 ? (float) $field : null;
     }
 
     private static function uuidV4(): string

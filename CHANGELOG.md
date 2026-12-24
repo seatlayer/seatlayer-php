@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0 (2026-12-24)
+
+- Faster: the client keeps its connection open between reads, so a second read does not pay for a
+  new TLS handshake, and it asks for compressed answers. A single-attempt mutation still gets a
+  connection of its own, so a connection the server just closed can never send it twice.
+- `Retry-After` is honoured on a `503` as well as a `429`: up to 10 and 60 seconds. When the API
+  asks for longer, the exception comes back at once instead of blocking your request for that long.
+- A success that is not JSON is a `ConnectionException` instead of a raw `JsonException`.
+- An idempotency key that ends in a line break is refused.
+- PHP 8.5: no more deprecation notices from `curl_close()`.
+- The `User-Agent` header carries the version (`seatlayer-php/0.11.0`).
+
 ## 0.9.0 (2026-11-11)
 
 - Season seats: `Seasons::setAsideSeasonBlock()` (`POST /v1/seasons/:key/block`),
