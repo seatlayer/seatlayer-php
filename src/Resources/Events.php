@@ -236,6 +236,49 @@ final class Events
         return $this->http->post('/v1/events/' . HttpClient::encode($eventKey) . '/archive');
     }
 
+    /**
+     * Restore an archived event.
+     *
+     * Buyer sales stay paused until you open them again. Sent once.
+     *
+     * @return array<string, mixed>
+     */
+    public function unarchive(string $eventKey): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post('/v1/events/' . HttpClient::encode($eventKey) . '/unarchive');
+    }
+
+    /**
+     * End an event: no more sales anywhere, the box office included. Sent once.
+     *
+     * @return array<string, mixed>
+     */
+    public function end(string $eventKey): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post('/v1/events/' . HttpClient::encode($eventKey) . '/end');
+    }
+
+    /**
+     * Copy an event and its settings, and optionally its blocked seats and channels.
+     *
+     * Retried safely with one Idempotency-Key. Times are epoch milliseconds. Pass `null` for
+     * `startsAt` to leave the copy without a start.
+     *
+     * @param array{name?:string,slug?:string,startsAt?:?int,copyBlocks?:bool,copyChannels?:bool} $params
+     * @return array<string, mixed>
+     */
+    public function copy(string $eventKey, array $params = [], ?string $idempotencyKey = null): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->postWithHeaderReplay(
+            '/v1/events/' . HttpClient::encode($eventKey) . '/duplicate',
+            $params === [] ? null : $params,
+            $idempotencyKey,
+        );
+    }
+
     public function retrieveHoldTtl(string $eventKey): mixed
     {
         return $this->http->get('/v1/events/' . HttpClient::encode($eventKey) . '/hold-ttl');
@@ -493,6 +536,188 @@ final class Events
     {
         $this->http->delete(
             '/v1/events/' . HttpClient::encode($eventKey) . '/discount-codes/' . HttpClient::encode($codeId),
+        );
+    }
+
+    /**
+     * Read the event's ticket-type prices and their revision.
+     *
+     * @return array<string, mixed>
+     */
+    public function retrieveEventPricing(string $eventKey): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get('/v1/events/' . HttpClient::encode($eventKey) . '/pricing');
+    }
+
+    /**
+     * Replace the event's ticket-type prices.
+     *
+     * Send every category once. The expected revision stops two writers overwriting each other.
+     * Sent once.
+     *
+     * @param list<array{key:string,price?:int|float|null,tiers?:list<array{id:string,price:int|float}>}> $categories
+     * @return array<string, mixed>
+     */
+    public function updateEventPricing(string $eventKey, int $expectedRevision, array $categories): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->put(
+            '/v1/events/' . HttpClient::encode($eventKey) . '/pricing',
+            ['expectedRevision' => $expectedRevision, 'categories' => $categories],
+        );
+    }
+
+    /**
+     * List the seats that have their own price.
+     *
+     * @return array<string, mixed>
+     */
+    public function listSeatPrices(string $eventKey): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get('/v1/events/' . HttpClient::encode($eventKey) . '/seat-prices');
+    }
+
+    /**
+     * Set or clear the price of single seats.
+     *
+     * Send only the seats that change. Clears apply before sets. Sent once.
+     *
+     * @param list<array{labels:list<string>,price?:int|float,tiers?:array<string,int|float>}>|null $set
+     * @param list<string>|null $clear
+     * @return array<string, mixed>
+     */
+    public function updateSeatPrices(
+        string $eventKey,
+        int $expectedRevision,
+        ?array $set = null,
+        ?array $clear = null,
+    ): array {
+        /** @var array<string, mixed> */
+        return (array) $this->http->patch(
+            '/v1/events/' . HttpClient::encode($eventKey) . '/seat-prices',
+            array_filter([
+                'expectedRevision' => $expectedRevision,
+                'set' => $set,
+                'clear' => $clear,
+            ], static fn (mixed $value): bool => $value !== null),
+        );
+    }
+
+    /**
+     * Clear every seat's own price. Sent once.
+     *
+     * @return array<string, mixed>
+     */
+    public function deleteSeatPrices(string $eventKey, int $expectedRevision): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->delete(
+            '/v1/events/' . HttpClient::encode($eventKey) . '/seat-prices',
+            null,
+            ['expectedRevision' => $expectedRevision],
+        );
+    }
+
+    /**
+     * List the event's group discounts.
+     *
+     * @return array<string, mixed>
+     */
+    public function listEventGroupDiscounts(string $eventKey): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get('/v1/events/' . HttpClient::encode($eventKey) . '/group-discounts');
+    }
+
+    /**
+     * Replace the event's group discounts.
+     *
+     * A discount left out is gone; orders that used it stay as they are. Sent once.
+     *
+     * @param list<array{id?:string,minTickets:int,kind:'percent'|'amount',percent?:?int,amountMinor?:?int,ticketTypes?:list<array{categoryKey:string,tierId?:?string}>|null,startsAt?:?int,endsAt?:?int}> $groupDiscounts
+     * @return array<string, mixed>
+     */
+    public function replaceEventGroupDiscounts(string $eventKey, array $groupDiscounts): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->put(
+            '/v1/events/' . HttpClient::encode($eventKey) . '/group-discounts',
+            ['groupDiscounts' => $groupDiscounts],
+        );
+    }
+
+    /**
+     * Read the event's group booking settings.
+     *
+     * @return array<string, mixed>
+     */
+    public function retrieveEventGroupBookings(string $eventKey): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get('/v1/events/' . HttpClient::encode($eventKey) . '/group-bookings');
+    }
+
+    /**
+     * Change the event's group booking settings.
+     *
+     * A setting left out stays as it is. Sent once. Pass `null` for `firstPaymentPercent` when a
+     * group pays for every seat at once.
+     *
+     * @param array{enabled?:bool,minSeats?:int,maxSeats?:int,firstPaymentPercent?:?int,payByDays?:int,maxUnpaidSeats?:int} $params
+     * @return array<string, mixed>
+     */
+    public function updateEventGroupBookings(string $eventKey, array $params): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->put(
+            '/v1/events/' . HttpClient::encode($eventKey) . '/group-bookings',
+            $params,
+        );
+    }
+
+    /**
+     * List the event's groups with what is paid and still to pay.
+     *
+     * @return array<string, mixed>
+     */
+    public function listEventGroups(string $eventKey): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get(
+            '/v1/events/' . HttpClient::encode($eventKey) . '/group-bookings/groups',
+        );
+    }
+
+    /**
+     * Email a group's leader a new link and end the old one. Sent once.
+     *
+     * @return array<string, mixed>
+     */
+    public function sendGroupLeaderLink(string $eventKey, string $groupId): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post(
+            '/v1/events/' . HttpClient::encode($eventKey) . '/group-bookings/groups/'
+                . HttpClient::encode($groupId) . '/new-link',
+        );
+    }
+
+    /**
+     * List the tickets let in at the door, newest first.
+     *
+     * @return array<string, mixed>
+     */
+    public function listEventCheckIns(string $eventKey, ?string $cursor = null, ?int $limit = null): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get(
+            '/v1/events/' . HttpClient::encode($eventKey) . '/check-ins',
+            array_filter([
+                'cursor' => $cursor,
+                'limit' => $limit,
+            ], static fn (mixed $value): bool => $value !== null),
         );
     }
 }

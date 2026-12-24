@@ -44,6 +44,19 @@ final class Webhooks
         return $this->http->delete('/v1/webhooks/' . HttpClient::encode($webhookId));
     }
 
+    /**
+     * Replace a webhook's signing secret.
+     *
+     * The new secret is returned once; the webhook and its history stay as they are. Sent once.
+     *
+     * @return array<string, mixed>
+     */
+    public function rotateSecret(string $webhookId): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post('/v1/webhooks/' . HttpClient::encode($webhookId) . '/rotate-secret');
+    }
+
     /** @return array<string, mixed> */
     public function listDeliveries(
         string $webhookId,
@@ -56,6 +69,20 @@ final class Webhooks
         return (array) $this->http->get(
             '/v1/webhooks/' . HttpClient::encode($webhookId) . '/deliveries',
             ['limit' => $limit, 'status' => $status, 'before' => $before],
+        );
+    }
+
+    /**
+     * Send one stored delivery again, to its own webhook only. Sent once.
+     *
+     * @return array<string, mixed>
+     */
+    public function replayDelivery(string $webhookId, string $deliveryId): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post(
+            '/v1/webhooks/' . HttpClient::encode($webhookId) . '/deliveries/'
+                . HttpClient::encode($deliveryId) . '/retry',
         );
     }
 }

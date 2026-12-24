@@ -306,10 +306,13 @@ final class HttpClient
         return $this->performRequest('PATCH', $path, null, $body, false, null);
     }
 
-    /** @param array<string, mixed>|null $query */
-    public function delete(string $path, ?array $query = null): mixed
+    /**
+     * @param array<string, mixed>|null $query
+     * @param array<string, mixed>|null $body
+     */
+    public function delete(string $path, ?array $query = null, ?array $body = null): mixed
     {
-        return $this->performRequest('DELETE', $path, $query, null, false, null);
+        return $this->performRequest('DELETE', $path, $query, $body, false, null);
     }
 
     /** Percent-encode a path segment, including slashes. */

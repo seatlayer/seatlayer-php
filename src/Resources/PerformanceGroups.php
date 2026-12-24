@@ -69,6 +69,21 @@ final class PerformanceGroups
         return (array) $this->http->get(self::path($performanceGroupKey));
     }
 
+    /**
+     * Update a performance group's name and sales settings.
+     *
+     * The expected revision stops two writers overwriting each other. Sent once. Pass `null` for
+     * `externalRef` or `checkoutMode` to clear it.
+     *
+     * @param array{expectedRevision:int,name?:string,externalRef?:?string,selectionMode?:'same_seat'|'per_performance',audience?:'private'|'unlisted'|'public',salesState?:'closed'|'open'|'paused',checkoutMode?:'seatlayer'|'integrator'|null} $params
+     * @return array<string, mixed>
+     */
+    public function update(string $performanceGroupKey, array $params): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->patch(self::path($performanceGroupKey), $params);
+    }
+
     /** Delete a draft only; activated runs remain available for audit. */
     public function delete(string $performanceGroupKey): void
     {
