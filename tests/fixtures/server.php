@@ -9,8 +9,9 @@ declare(strict_types=1);
  * `cut409` stop half-way through the body, `drop` closes without an answer. Each
  * request is logged as "<connection number> <METHOD> <path>".
  */
-$log = $argv[1];
-$answers = array_slice($argv, 2);
+$arguments = $_SERVER['argv'];
+$log = $arguments[1];
+$answers = array_slice($arguments, 2);
 $bodies = [
     'ok' => "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n{\"events\":[]}",
     'cut' => "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"events\":",
