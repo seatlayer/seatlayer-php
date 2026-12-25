@@ -15,7 +15,7 @@ namespace SeatLayer;
 final class HttpClient
 {
     /** This package's version, sent in the User-Agent. A test keeps it equal to the changelog. */
-    public const VERSION = '0.11.0';
+    public const VERSION = '0.12.0';
 
     public const DEFAULT_BASE_URL = 'https://api.seatlayer.io';
     public const DEFAULT_MAX_RETRIES = 3;
