@@ -65,10 +65,12 @@ final class Inventory
      * The picker is the one the buyer widget uses, so a phone order and a web
      * order get the same answer for the same inventory. `qty` above the server cap
      * is clamped, not rejected. `$nearLabels` picks seats close to these ones, and
-     * `$preferAisle` starts from the aisle.
+     * `$preferAisle` starts from the aisle. `$accessibility` picks only seats with at least one of
+     * these needs, such as `['wheelchair']`.
      *
      * @param list<string>|null $channelIds
      * @param list<string>|null $nearLabels
+     * @param list<string>|null $accessibility
      * @return array<string, mixed>
      */
     public function holdBestAvailable(
@@ -83,6 +85,7 @@ final class Inventory
         ?string $reason = null,
         ?array $nearLabels = null,
         ?bool $preferAisle = null,
+        ?array $accessibility = null,
     ): array {
         $body = array_filter([
             'qty' => $qty,
@@ -94,6 +97,7 @@ final class Inventory
             'reason' => $reason,
             'nearLabels' => $nearLabels,
             'preferAisle' => $preferAisle,
+            'accessibility' => $accessibility,
         ], static fn (mixed $v): bool => $v !== null);
 
         /** @var array<string, mixed> */
@@ -105,10 +109,12 @@ final class Inventory
      *
      * Prefer this over hold-then-book when payment is already taken: a failure
      * between two calls would strand inventory until the TTL expired. `$nearLabels` picks seats
-     * close to these ones, and `$preferAisle` starts from the aisle.
+     * close to these ones, and `$preferAisle` starts from the aisle. `$accessibility` picks only
+     * seats with at least one of these needs, such as `['wheelchair']`.
      *
      * @param list<string>|null $channelIds
      * @param list<string>|null $nearLabels
+     * @param list<string>|null $accessibility
      * @return array<string, mixed>
      */
     public function bookBestAvailable(
@@ -123,6 +129,7 @@ final class Inventory
         ?string $reason = null,
         ?array $nearLabels = null,
         ?bool $preferAisle = null,
+        ?array $accessibility = null,
     ): array {
         $body = array_filter([
             'qty' => $qty,
@@ -134,6 +141,7 @@ final class Inventory
             'reason' => $reason,
             'nearLabels' => $nearLabels,
             'preferAisle' => $preferAisle,
+            'accessibility' => $accessibility,
         ], static fn (mixed $v): bool => $v !== null);
 
         /** @var array<string, mixed> */
@@ -289,9 +297,10 @@ final class Inventory
      * Pick the best free objects and block them until a set time.
      *
      * Sent once. Times are epoch milliseconds. Send the same `blockRef` with the labels to book
-     * these seats later.
+     * these seats later. `accessibility` picks only seats with at least one of these needs, such as
+     * `['wheelchair']`.
      *
-     * @param array{qty:int,releaseAt:int,blockRef:string,categoryKey?:string,zoneId?:string,nearLabels?:list<string>,preferAisle?:bool,channelIds?:list<string>,ignoreChannelRestrictions?:bool,reason?:string} $params
+     * @param array{qty:int,releaseAt:int,blockRef:string,categoryKey?:string,zoneId?:string,nearLabels?:list<string>,preferAisle?:bool,accessibility?:list<string>,channelIds?:list<string>,ignoreChannelRestrictions?:bool,reason?:string} $params
      * @return array<string, mixed>
      */
     public function blockBestAvailable(string $eventKey, array $params): array
