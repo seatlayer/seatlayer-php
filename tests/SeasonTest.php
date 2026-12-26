@@ -40,7 +40,7 @@ final class SeasonTest extends TestCase
         return new SeatLayer('sk_test_abc', 'https://api.seatlayer.io', 3, 30.0, $transport);
     }
 
-    public function testMapsAll92SeasonOperationsAndReplayClasses(): void
+    public function testMapsAll94SeasonOperationsAndReplayClasses(): void
     {
         /** @var list<array{method:string,url:string,headers:array<string,string>,body:?string}> $calls */
         $calls = [];
@@ -199,8 +199,10 @@ final class SeasonTest extends TestCase
             ['areas' => [['areaId' => 'north', 'maxPlaces' => 250], ['areaId' => 'south']]],
             'areas-1',
         );
+        $seasons->listSeasonTables($key);
+        $seasons->replaceSeasonTables($key, ['categoryKeys' => ['club_tables']], 'tables-1');
 
-        self::assertCount(92, $calls);
+        self::assertCount(94, $calls);
         $actual = array_map(static fn (array $call): array => [
             $call['method'],
             substr($call['url'], strlen('https://api.seatlayer.io')),
@@ -278,10 +280,12 @@ final class SeasonTest extends TestCase
             ['POST', '/v1/seasons/sea%2Fa/block/release'],
             ['GET', '/v1/seasons/sea%2Fa/standing-areas'],
             ['PUT', '/v1/seasons/sea%2Fa/standing-areas'],
+            ['GET', '/v1/seasons/sea%2Fa/tables'],
+            ['PUT', '/v1/seasons/sea%2Fa/tables'],
         ], $actual);
         self::assertNull($calls[26]['body']);
 
-        $replayIndexes = [2, 4, 5, 10, 18, 27, 29, 38, 48, 50, 51, 52, 53, 54, 55, 56, 58, 60, 61, 62, 66, 67, 68, 80, 85, 86, 87, 89, 91];
+        $replayIndexes = [2, 4, 5, 10, 18, 27, 29, 38, 48, 50, 51, 52, 53, 54, 55, 56, 58, 60, 61, 62, 66, 67, 68, 80, 85, 86, 87, 89, 91, 93];
         foreach ($calls as $index => $call) {
             if (in_array($index, $replayIndexes, true)) {
                 self::assertArrayHasKey('Idempotency-Key', $call['headers']);
@@ -313,6 +317,9 @@ final class SeasonTest extends TestCase
         self::assertNull($calls[90]['body']);
         self::assertSame('areas-1', $calls[91]['headers']['Idempotency-Key']);
         self::assertSame('{"areas":[{"areaId":"north","maxPlaces":250},{"areaId":"south"}]}', $calls[91]['body']);
+        self::assertNull($calls[92]['body']);
+        self::assertSame('tables-1', $calls[93]['headers']['Idempotency-Key']);
+        self::assertSame('{"categoryKeys":["club_tables"]}', $calls[93]['body']);
     }
 
     public function testSeasonSeatsAnswersReachTheCaller(): void

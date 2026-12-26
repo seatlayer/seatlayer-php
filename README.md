@@ -83,7 +83,7 @@ The hint is best effort, not a data-residency guarantee. See the
 
 ## Season tickets (Fixed Renewable Seasons)
 
-`$seatlayer->seasons` has all 92 season operations: seasons and their packages, dates and
+`$seatlayer->seasons` has all 94 season operations: seasons and their packages, dates and
 package prices (per price type, set with `priceTypeKey`: `adult`, `child`, `concession`,
 `senior` or `student`), sales windows, checkout tests, buyer sessions and booking, holder
 imports and the holder list, season orders, renewals (offers, quotes, intents, checkouts and
@@ -494,7 +494,7 @@ you set yourself is never passed.
 | Call | After a lost answer or a 5xx |
 | --- | --- |
 | Reads | Sent again |
-| The 50 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
+| The 51 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
 | `inventory->hold`, `inventory->holdBestAvailable` | Sent again with a key made for that call, so you get the hold the first try made. A hold with `replaceHoldId` is sent once |
 | `inventory->book`, `inventory->boxOfficeBook` | Sent again: one `bookingRef` books each seat once |
 | `seasons->bookSeasonHold`, `performanceGroups->bookHold`, `seasons->commitSeasonRenewalOffer`, `seasons->cancelSeasonBooking` | Sent again: your action id names the booking, the renewal or the cancel, so it is made once |
@@ -506,12 +506,12 @@ refused) and after a 429, because the API did nothing in both cases.
 
 **When every try fails.** You get the last failure: a `SeatLayerException` with the API's `status`
 and `errorCode`, or a `ConnectionException` when there was no usable answer. After a
-`ConnectionException` or a 5xx the change may still have been made. For the 50 changes the error has
+`ConnectionException` or a 5xx the change may still have been made. For the 51 changes the error has
 `idempotencyKey`: send the same call with `idempotencyKey: $e->idempotencyKey` to finish it. For a
 booking send the same `bookingRef` again, and for a season or run booking the same action id too.
 For any other change, read the state first.
 
-**Exact header replay.** Fifty mutations use it:
+**Exact header replay.** Fifty-one mutations use it:
 
 - `charts->create`, `charts->copy`, `templates->instantiateTemplate`, `events->create`,
   `workspaces->create`, and `performanceGroups->create`;
@@ -519,11 +519,11 @@ For any other change, read the state first.
   `createSeasonPlan`, `updateSeasonPlan`, `deleteSeasonPlan`, `duplicateSeasonToLive`,
   `createSeasonPerformances`, `attachSeasonPerformances`, `deleteSeasonPerformance`,
   `markSeasonPerformancePast`, `attachSeasonPlanPerformance`, `deleteSeasonPlanPerformance`,
-  `replaceSeasonPackagePrices`, `replaceSeasonStandingAreas`, `createSeasonCheckoutTest`,
-  `createSeasonHolderImport`, `createSeasonHolderImportFromSeason`, `createSeasonRenewalOffers`,
-  `createSeasonAmendment`, `refundSeasonOrder`, `cancelSeasonOrder`, `cancelSeasonOrderDate`,
-  `refundSeasonPerformance`, `releaseSeasonLapsedOffers`, `createSeasonRenewalCheckout`,
-  `setAsideSeasonBlock`, and `releaseSeasonBlock`;
+  `replaceSeasonPackagePrices`, `replaceSeasonStandingAreas`, `replaceSeasonTables`,
+  `createSeasonCheckoutTest`, `createSeasonHolderImport`, `createSeasonHolderImportFromSeason`,
+  `createSeasonRenewalOffers`, `createSeasonAmendment`, `refundSeasonOrder`, `cancelSeasonOrder`,
+  `cancelSeasonOrderDate`, `refundSeasonPerformance`, `releaseSeasonLapsedOffers`,
+  `createSeasonRenewalCheckout`, `setAsideSeasonBlock`, and `releaseSeasonBlock`;
 - `holders->updateHolder`, `holders->createHolderTransfer`, `holders->createHolderReturn`,
   `holders->createHolderRenewalCheckout`, `orders->refundEventOrder`, `orders->cancelEventOrder`, `eventSeries->createEventSeries`,
   `eventSeries->addEventSeriesDates`, `eventSeries->updateEventSeries`;
@@ -585,7 +585,7 @@ occurrence, holder, order, reporting, outbox, and support operations.
 | `webhooks` | `list` `create` `update` `delete` `listDeliveries` `sendTest` `rotateSecret` `replayDelivery` |
 | `workspaces` | `list` `create` `retrieve` `update` |
 | `performanceGroups` | `list` `create` `retrieve` `delete` `activate` `close` `retrieveLifecycle` `createBuyerAccessSession` `listBuyerAccessSessions` `revokeBuyerAccessSession` `retrieveHold` `bookHold` `retrieveBooking` `update` |
-| `seasons` | 92 operations for catalogue and Plan lifecycle, performances and packages, package prices, standing areas, checkout tests, sales windows, buyer access and booking, holder imports, holders, season orders, renewals, hosted renewals and renewal checkouts, occurrence amendments, returns and reclaims, bulk refunds, lapsed-offer releases and jobs, reports and CSV exports, audit, outbox, and support export |
+| `seasons` | 94 operations for catalogue and Plan lifecycle, performances and packages, package prices, standing areas, whole tables, checkout tests, sales windows, buyer access and booking, holder imports, holders, season orders, renewals, hosted renewals and renewal checkouts, occurrence amendments, returns and reclaims, bulk refunds, lapsed-offer releases and jobs, reports and CSV exports, audit, outbox, and support export |
 
 The client itself has `retrieveMe()`, which checks the key and reads what it belongs to, and
 `ready()`.
@@ -643,7 +643,7 @@ including Stripe, PayPal and Square, straight into your own account.
 
 ### How do I sell season tickets and renewals through an API?
 
-The season API is in this SDK: `$seatlayer->seasons` has all 92 season operations. You create a
+The season API is in this SDK: `$seatlayer->seasons` has all 94 season operations. You create a
 season from its dates with `createSeason()`, the buyer chooses one seat in the browser
 `SeasonPicker` and the season hold takes it on every date at once, and your server books it with
 `bookSeasonHold()`; for the next season, `createSeasonRenewalOffers()` offers each holder the same

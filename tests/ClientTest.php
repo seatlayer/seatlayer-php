@@ -844,12 +844,14 @@ final class ClientTest extends TestCase
             allowedOrigin: 'https://designer.example',
             workspace: ['externalRef' => 'club_42', 'name' => 'City Rovers'],
             chart: ['externalRef' => 'main-ground'],
+            person: ['externalRef' => 'user_42'],
         );
 
         self::assertEquals([
             'allowedOrigin' => 'https://designer.example',
             'workspace' => ['externalRef' => 'club_42', 'name' => 'City Rovers'],
             'chart' => ['externalRef' => 'main-ground'],
+            'person' => ['externalRef' => 'user_42'],
         ], json_decode((string) $this->call(0)['body'], true));
 
         $this->expectException(\InvalidArgumentException::class);

@@ -85,13 +85,16 @@ final class Sessions
      * Mint a designer token so an organiser can edit a chart inside your own UI.
      * Name the workspace and the chart by SeatLayer's ids, or by your own with `workspace:
      * ['externalRef' => …, 'name' => …]` and `chart:`: the first call with a new id makes them.
-     * `$locale` sets the Designer's language, for example `de`.
+     * `$locale` sets the Designer's language, for example `de`. `person: ['externalRef' => …]`
+     * says who the session is for, by your own id, never a name or an email address. Copilot shows
+     * only with it.
      *
      * @return array<string, mixed>
      * @param array<string, bool>|null $safeModeOptions
      * @param array<string, mixed>|null $features
      * @param array{externalRef:string,name?:string}|null $workspace
      * @param array{externalRef:string,name?:string}|null $chart
+     * @param array{externalRef:string}|null $person
      */
     public function createDesignerSession(
         ?string $workspaceId = null,
@@ -106,6 +109,7 @@ final class Sessions
         ?string $locale = null,
         ?array $workspace = null,
         ?array $chart = null,
+        ?array $person = null,
     ): array {
         if ($allowedOrigin === '') {
             throw new \InvalidArgumentException('allowedOrigin is required.');
@@ -115,6 +119,7 @@ final class Sessions
             'workspace' => $workspace,
             'chartId' => $chartId,
             'chart' => $chart,
+            'person' => $person,
             'allowedOrigin' => $allowedOrigin,
             'authority' => $authority,
             'mode' => $mode,

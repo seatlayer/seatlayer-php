@@ -879,6 +879,34 @@ final class Seasons
     }
 
     /**
+     * List the floor plan's whole tables by category and which of them the Season sells.
+     *
+     * @return array<string, mixed>
+     */
+    public function listSeasonTables(string $seasonKey): array
+    {
+        return $this->get($seasonKey, '/tables');
+    }
+
+    /**
+     * Choose the categories whose whole tables a Season sells. An empty list keeps every whole
+     * table for single tickets. Retried safely with one Idempotency-Key.
+     *
+     * @param array{categoryKeys:list<string>} $params
+     * @return array<string, mixed>
+     */
+    public function replaceSeasonTables(string $seasonKey, array $params, ?string $idempotencyKey = null): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->mutationWithHeaderReplay(
+            'PUT',
+            self::path($seasonKey, '/tables'),
+            $params,
+            $idempotencyKey,
+        );
+    }
+
+    /**
      * List every package price table for the Season. Each price carries its `priceTypeKey` and
      * `priceTypeLabel`.
      *
