@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use SeatLayer\ConflictException;
 use SeatLayer\RateLimitException;
 use SeatLayer\SeatLayer;
+use SeatLayer\SeatLayerException;
 
 /** Holders, orders, event sales settings and event series: routes, bodies and replay classes. */
 final class SalesOperationsTest extends TestCase
@@ -349,12 +350,12 @@ final class SalesOperationsTest extends TestCase
 
     public function testHolderRenewalCheckoutRetriesWithOneKeyAndDeclineIsSentOnce(): void
     {
-        $sdk = $this->client(429, '{"error":"rate_limited"}', ['retry-after' => '0']);
+        $sdk = $this->client(503, '{"error":"unavailable"}');
 
         try {
             $sdk->holders->createHolderRenewalCheckout('a/b', 'offer_1', ['returnUrl' => 'https://tickets.example/r']);
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             $attempt = [
                 'POST',
                 '/v1/holders/a%2Fb/renewal-offers/offer_1/checkout',
@@ -368,8 +369,8 @@ final class SalesOperationsTest extends TestCase
 
         try {
             $sdk->holders->declineHolderRenewalOffer('a/b', 'offer_1', 'Moving away');
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(4, $this->calls);
             self::assertArrayNotHasKey('Idempotency-Key', $this->calls[3]['headers']);
             self::assertSame('{"reason":"Moving away"}', $this->calls[3]['body']);
@@ -378,12 +379,12 @@ final class SalesOperationsTest extends TestCase
 
     public function testReplayMutationsRetryWithOneKeyAndUnsupportedOnesAreSentOnce(): void
     {
-        $sdk = $this->client(429, '{"error":"rate_limited"}', ['retry-after' => '0']);
+        $sdk = $this->client(503, '{"error":"unavailable"}');
 
         try {
             $sdk->orders->refundEventOrder('ev/1', 'ord/1', 500);
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(3, $this->calls);
             $keys = array_map(static fn (array $call): string => $call['headers']['Idempotency-Key'], $this->calls);
             self::assertCount(1, array_unique($keys));
@@ -391,16 +392,16 @@ final class SalesOperationsTest extends TestCase
 
         try {
             $sdk->orders->resendEventOrderTickets('ev/1', 'ord/1');
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(4, $this->calls);
             self::assertArrayNotHasKey('Idempotency-Key', $this->calls[3]['headers']);
         }
 
         try {
             $sdk->events->createEventDiscountCode('ev/1', ['code' => 'EARLY', 'kind' => 'amount', 'amountMinor' => 500]);
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(5, $this->calls);
             self::assertArrayNotHasKey('Idempotency-Key', $this->calls[4]['headers']);
         }

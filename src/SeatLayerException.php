@@ -15,6 +15,12 @@ namespace SeatLayer;
  */
 class SeatLayerException extends \RuntimeException
 {
+    /**
+     * The `Idempotency-Key` the call was sent with, when the API replays it. Send the
+     * same call with this key to finish it later: it never happens twice.
+     */
+    public ?string $idempotencyKey = null;
+
     /** @param array<string, mixed> $body */
     public function __construct(
         public readonly int $status,

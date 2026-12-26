@@ -50,6 +50,11 @@ final class SeatLayer
     private readonly HttpClient $http;
 
     /**
+     * @param int $maxRetries The most times one call is sent, the first included; 1 turns repeats off.
+     * @param float $timeout The time limit of one try, in seconds. The first try of a read gets at most 5.
+     * @param null|float $totalTimeout The time limit of the whole call, with every try and wait: 60 seconds,
+     *     or `$timeout` when that is longer. Only the wait a 429 asks for may go past that default; a limit
+     *     you set is never passed.
      * @param null|callable(string, string, array<string, string>, ?string, float): array{status:int, body:string, headers:array<string,string>} $transport
      */
     public function __construct(
@@ -58,8 +63,9 @@ final class SeatLayer
         int $maxRetries = HttpClient::DEFAULT_MAX_RETRIES,
         float $timeout = HttpClient::DEFAULT_TIMEOUT,
         ?callable $transport = null,
+        ?float $totalTimeout = null,
     ) {
-        $this->http = new HttpClient($secretKey, $baseUrl, $maxRetries, $timeout, $transport);
+        $this->http = new HttpClient($secretKey, $baseUrl, $maxRetries, $timeout, $transport, $totalTimeout);
         $this->mode = $this->http->mode;
 
         $this->charts = new Charts($this->http);

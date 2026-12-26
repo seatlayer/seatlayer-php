@@ -83,7 +83,7 @@ The hint is best effort, not a data-residency guarantee. See the
 
 ## Season tickets (Fixed Renewable Seasons)
 
-`$seatlayer->seasons` has all 90 season operations: seasons and their packages, dates and
+`$seatlayer->seasons` has all 94 season operations: seasons and their packages, dates and
 package prices (per price type, set with `priceTypeKey`: `adult`, `child`, `concession`,
 `senior` or `student`), sales windows, checkout tests, buyer sessions and booking, holder
 imports and the holder list, season orders, renewals (offers, quotes, intents, checkouts and
@@ -113,7 +113,7 @@ $activation = $seatlayer->seasons->activateSeason($draft['key'], $draft['revisio
 
 A `202` answer means the work was accepted and is still running: keep the returned
 operation id and poll `retrieveSeasonLifecycle()` until it finishes. Bookings,
-cancellations and renewal commits are sent once and never retried by the SDK, so
+cancellations and renewal commits are sent once by the SDK, so
 give each one your own stable id; sending the same id again is safe. A buyer session is sent once too, and repeating it is not safe: if its answer is lost, revoke
 what was created and create one new session.
 
@@ -406,6 +406,9 @@ $designer = $seatlayer->sessions->createDesignerSession(
 );
 ```
 
+You can name both by your own ids instead: `workspace: ['externalRef' => 'club_42']` and
+`chart: ['externalRef' => 'main-ground']`. The first call with a new id makes them.
+
 ## Webhooks
 
 Verify every delivery against the **raw** body. Re-encoding the decoded array changes the bytes and
@@ -478,9 +481,37 @@ support requests.
 
 ## Reliability
 
-**Retries and idempotency.** Reads (`GET`/`HEAD`) retry connection failures, 408, 429 and 5xx with
-exponential backoff and full jitter; `Retry-After` wins when the server sends it. Forty-nine
-mutations use exact header replay:
+**When the API is slow or away.** The SDK sends a call again after a dropped connection, a time-out,
+and a 408, 429 or 5xx answer. By default it sends it up to five times and waits about 0.5, 1, 2 and
+4 seconds in between, or as long as `Retry-After` says (up to 60 seconds after a 429, up to 10 after
+other answers). The first try of a read gets 5 seconds, because a server that is just starting can
+keep one request waiting while it answers the next one at once. Every other try gets `timeout`, and
+the whole call `totalTimeout`. Only the wait a 429 asks for may go past the default total; a total
+you set yourself is never passed.
+
+**What is safe to send again.**
+
+| Call | After a lost answer or a 5xx |
+| --- | --- |
+| Reads | Sent again |
+| The 51 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
+| `inventory->hold`, `inventory->holdBestAvailable` | Sent again with a key made for that call, so you get the hold the first try made. A hold with `replaceHoldId` is sent once |
+| `inventory->book`, `inventory->boxOfficeBook` | Sent again: one `bookingRef` books each seat once |
+| `seasons->bookSeasonHold`, `performanceGroups->bookHold`, `seasons->commitSeasonRenewalOffer`, `seasons->cancelSeasonBooking` | Sent again: your action id names the booking, the renewal or the cancel, so it is made once |
+| `inventory->release` | Sent again |
+| Every other change, and `request` with a change | Sent once |
+
+A change that is sent once still goes out again when it never reached the API (the connection was
+refused) and after a 429, because the API did nothing in both cases.
+
+**When every try fails.** You get the last failure: a `SeatLayerException` with the API's `status`
+and `errorCode`, or a `ConnectionException` when there was no usable answer. After a
+`ConnectionException` or a 5xx the change may still have been made. For the 51 changes the error has
+`idempotencyKey`: send the same call with `idempotencyKey: $e->idempotencyKey` to finish it. For a
+booking send the same `bookingRef` again, and for a season or run booking the same action id too.
+For any other change, read the state first.
+
+**Exact header replay.** Fifty-one mutations use it:
 
 - `charts->create`, `charts->copy`, `templates->instantiateTemplate`, `events->create`,
   `workspaces->create`, and `performanceGroups->create`;
@@ -488,10 +519,11 @@ mutations use exact header replay:
   `createSeasonPlan`, `updateSeasonPlan`, `deleteSeasonPlan`, `duplicateSeasonToLive`,
   `createSeasonPerformances`, `attachSeasonPerformances`, `deleteSeasonPerformance`,
   `markSeasonPerformancePast`, `attachSeasonPlanPerformance`, `deleteSeasonPlanPerformance`,
-  `replaceSeasonPackagePrices`, `createSeasonCheckoutTest`, `createSeasonHolderImport`,
-  `createSeasonHolderImportFromSeason`, `createSeasonRenewalOffers`, `createSeasonAmendment`,
-  `refundSeasonOrder`, `cancelSeasonOrder`, `cancelSeasonOrderDate`,
-  `refundSeasonPerformance`, `releaseSeasonLapsedOffers`, `createSeasonRenewalCheckout`, `setAsideSeasonBlock`, and `releaseSeasonBlock`;
+  `replaceSeasonPackagePrices`, `replaceSeasonStandingAreas`, `replaceSeasonTables`,
+  `createSeasonCheckoutTest`, `createSeasonHolderImport`, `createSeasonHolderImportFromSeason`,
+  `createSeasonRenewalOffers`, `createSeasonAmendment`, `refundSeasonOrder`, `cancelSeasonOrder`,
+  `cancelSeasonOrderDate`, `refundSeasonPerformance`, `releaseSeasonLapsedOffers`,
+  `createSeasonRenewalCheckout`, `setAsideSeasonBlock`, and `releaseSeasonBlock`;
 - `holders->updateHolder`, `holders->createHolderTransfer`, `holders->createHolderReturn`,
   `holders->createHolderRenewalCheckout`, `orders->refundEventOrder`, `orders->cancelEventOrder`, `eventSeries->createEventSeries`,
   `eventSeries->addEventSeriesDates`, `eventSeries->updateEventSeries`;
@@ -510,24 +542,19 @@ $seatlayer->events->create(
 );
 ```
 
-All remaining SDK mutations are single-attempt: holds, bookings, lifecycle changes, channel
-changes, event sales settings and discount codes, ticket and renewal emails, show-once secret
-creation, and raw requests. Some have a server-side domain idempotency
-contract, but the SDK does not retry them automatically. Reconcile bookings with their required
-`bookingRef`; never retry an unknown booking outcome as though the transport had made it safe.
-
 ```php
 new SeatLayer(
     getenv('SEATLAYER_SECRET_KEY'),
-    maxRetries: 3,   // total attempts
-    timeout: 30.0,   // seconds, per attempt
+    maxRetries: 5,       // the most times one call is sent; 1 turns repeats off
+    timeout: 30.0,       // seconds, one try
+    totalTimeout: 60.0,  // seconds, the whole call with every try and wait
 );
 ```
 
 ## Escape hatch
 
-For surface this SDK does not wrap yet. Raw reads retain read retries; raw mutations use the same
-auth and error mapping but are sent once and never receive an automatically generated key:
+For surface this SDK does not wrap yet. Raw reads are sent again like any read. Raw changes are sent
+once, because the SDK cannot know that an unknown operation is safe to repeat:
 
 ```php
 $seatlayer->request('POST', '/v1/events/ev_1/some-new-route', body: [...]);
@@ -558,7 +585,7 @@ occurrence, holder, order, reporting, outbox, and support operations.
 | `webhooks` | `list` `create` `update` `delete` `listDeliveries` `sendTest` `rotateSecret` `replayDelivery` |
 | `workspaces` | `list` `create` `retrieve` `update` |
 | `performanceGroups` | `list` `create` `retrieve` `delete` `activate` `close` `retrieveLifecycle` `createBuyerAccessSession` `listBuyerAccessSessions` `revokeBuyerAccessSession` `retrieveHold` `bookHold` `retrieveBooking` `update` |
-| `seasons` | 90 operations for catalogue and Plan lifecycle, performances and packages, package prices, checkout tests, sales windows, buyer access and booking, holder imports, holders, season orders, renewals, hosted renewals and renewal checkouts, occurrence amendments, returns and reclaims, bulk refunds, lapsed-offer releases and jobs, reports and CSV exports, audit, outbox, and support export |
+| `seasons` | 94 operations for catalogue and Plan lifecycle, performances and packages, package prices, standing areas, whole tables, checkout tests, sales windows, buyer access and booking, holder imports, holders, season orders, renewals, hosted renewals and renewal checkouts, occurrence amendments, returns and reclaims, bulk refunds, lapsed-offer releases and jobs, reports and CSV exports, audit, outbox, and support export |
 
 The client itself has `retrieveMe()`, which checks the key and reads what it belongs to, and
 `ready()`.
@@ -616,7 +643,7 @@ including Stripe, PayPal and Square, straight into your own account.
 
 ### How do I sell season tickets and renewals through an API?
 
-The season API is in this SDK: `$seatlayer->seasons` has all 90 season operations. You create a
+The season API is in this SDK: `$seatlayer->seasons` has all 94 season operations. You create a
 season from its dates with `createSeason()`, the buyer chooses one seat in the browser
 `SeasonPicker` and the season hold takes it on every date at once, and your server books it with
 `bookSeasonHold()`; for the next season, `createSeasonRenewalOffers()` offers each holder the same

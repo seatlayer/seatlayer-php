@@ -204,7 +204,9 @@ final class PerformanceGroups
     }
 
     /**
-     * Confirm an already-authorized payment. Reuse both stable IDs and poll retrieveBooking() while pending.
+     * Confirm an already-authorized payment. `$bookActionId` names the booking, so the SDK sends it
+     * again after a lost answer and it is made once. Keep both IDs for a call of your own later, and
+     * poll retrieveBooking() while pending.
      *
      * @return array<string, mixed>
      */
@@ -215,7 +217,7 @@ final class PerformanceGroups
         string $bookingRef,
     ): array {
         /** @var array<string, mixed> */
-        return (array) $this->http->post(self::path(
+        return (array) $this->http->postSafeToRepeat(self::path(
             $performanceGroupKey,
             '/holds/' . HttpClient::encode($operationId) . '/book',
         ), ['bookActionId' => $bookActionId, 'bookingRef' => $bookingRef]);
