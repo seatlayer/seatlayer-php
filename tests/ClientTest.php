@@ -836,4 +836,23 @@ final class ClientTest extends TestCase
             self::assertSame('cannot_extend', $error->errorCode);
         }
     }
+
+    public function testDesignerSessionByYourOwnIds(): void
+    {
+        $sdk = $this->client([['status' => 201, 'body' => ['session' => ['id' => 'dse_1']]]]);
+        $sdk->sessions->createDesignerSession(
+            allowedOrigin: 'https://designer.example',
+            workspace: ['externalRef' => 'club_42', 'name' => 'City Rovers'],
+            chart: ['externalRef' => 'main-ground'],
+        );
+
+        self::assertEquals([
+            'allowedOrigin' => 'https://designer.example',
+            'workspace' => ['externalRef' => 'club_42', 'name' => 'City Rovers'],
+            'chart' => ['externalRef' => 'main-ground'],
+        ], json_decode((string) $this->call(0)['body'], true));
+
+        $this->expectException(\InvalidArgumentException::class);
+        $sdk->sessions->createDesignerSession('ws_1', 'c_1');
+    }
 }

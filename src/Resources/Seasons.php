@@ -847,6 +847,38 @@ final class Seasons
     }
 
     /**
+     * List the floor plan's standing areas and which of them the Season sells.
+     *
+     * @return array<string, mixed>
+     */
+    public function listSeasonStandingAreas(string $seasonKey): array
+    {
+        return $this->get($seasonKey, '/standing-areas');
+    }
+
+    /**
+     * Choose the standing areas a Season sells. `maxPlaces` is the most places it may sell in an
+     * area. An area left out stops selling for the Season; places already sold stay sold. Retried
+     * safely with one Idempotency-Key.
+     *
+     * @param array{areas:list<array{areaId:string,maxPlaces?:int|null}>} $params
+     * @return array<string, mixed>
+     */
+    public function replaceSeasonStandingAreas(
+        string $seasonKey,
+        array $params,
+        ?string $idempotencyKey = null,
+    ): array {
+        /** @var array<string, mixed> */
+        return (array) $this->http->mutationWithHeaderReplay(
+            'PUT',
+            self::path($seasonKey, '/standing-areas'),
+            $params,
+            $idempotencyKey,
+        );
+    }
+
+    /**
      * List every package price table for the Season. Each price carries its `priceTypeKey` and
      * `priceTypeLabel`.
      *

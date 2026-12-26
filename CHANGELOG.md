@@ -23,6 +23,10 @@
   later with the same key.
 - New: `alreadyBooked` on a booking's answer names the seats an earlier call with the same
   `bookingRef` had booked.
+- New: `seasons->listSeasonStandingAreas` and `seasons->replaceSeasonStandingAreas` choose the
+  standing areas a season sells, and how many places in each.
+- New: `sessions->createDesignerSession` takes `workspace` and `chart`: your own ids for the
+  workspace and the chart. The first call with a new id makes them.
 
 ## 0.12.0 (2026-12-25)
 
