@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0 (unreleased)
+
+- New: ten calls for the sales channels of a season, which keep the same seats on every date for
+  members, a sponsor or your own shop. `seasons->createSeasonChannel` makes one,
+  `seasons->updateSeasonChannelAssignments` gives it seats, and `seasons->createSeasonAccessLink`
+  makes a private link that sells them. Others list, change, give seats back, and end a channel or a
+  link.
+- New: `seasons->createSeasonBuyerAccessSession` takes `channelIds`, the season channels a buyer may
+  take seats from.
+
 ## 0.13.0 (2026-12-26)
 
 - Stronger when the API is slow or away for a moment. A call is sent up to five times (was three),

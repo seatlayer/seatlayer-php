@@ -40,7 +40,7 @@ final class SeasonTest extends TestCase
         return new SeatLayer('sk_test_abc', 'https://api.seatlayer.io', 3, 30.0, $transport);
     }
 
-    public function testMapsAll94SeasonOperationsAndReplayClasses(): void
+    public function testMapsAll104SeasonOperationsAndReplayClasses(): void
     {
         /** @var list<array{method:string,url:string,headers:array<string,string>,body:?string}> $calls */
         $calls = [];
@@ -201,8 +201,22 @@ final class SeasonTest extends TestCase
         );
         $seasons->listSeasonTables($key);
         $seasons->replaceSeasonTables($key, ['categoryKeys' => ['club_tables']], 'tables-1');
+        $seasons->listSeasonChannels($key);
+        $seasons->createSeasonChannel(
+            $key,
+            ['name' => 'Members', 'accessIntent' => 'hosted_link', 'releaseAt' => 1812960000000],
+            'channel-1',
+        );
+        $seasons->updateSeasonChannel($key, 'chn/1', ['releaseAt' => null]);
+        $seasons->listSeasonChannelSeats($key);
+        $seasons->updateSeasonChannelAssignments($key, null, ['F-1', 'F-2']);
+        $seasons->giveBackSeasonChannelSeats($key, 'chn/1');
+        $seasons->archiveSeasonChannel($key, 'chn/1');
+        $seasons->createSeasonAccessLink($key, 'chn/1', ['label' => 'Newsletter', 'maxQuantity' => 4]);
+        $seasons->listSeasonAccessLinks($key, 'chn/1');
+        $seasons->revokeSeasonAccessLink($key, 'chn/1', 'lnk/1', true);
 
-        self::assertCount(94, $calls);
+        self::assertCount(104, $calls);
         $actual = array_map(static fn (array $call): array => [
             $call['method'],
             substr($call['url'], strlen('https://api.seatlayer.io')),
@@ -282,10 +296,20 @@ final class SeasonTest extends TestCase
             ['PUT', '/v1/seasons/sea%2Fa/standing-areas'],
             ['GET', '/v1/seasons/sea%2Fa/tables'],
             ['PUT', '/v1/seasons/sea%2Fa/tables'],
+            ['GET', '/v1/seasons/sea%2Fa/channels'],
+            ['POST', '/v1/seasons/sea%2Fa/channels'],
+            ['PATCH', '/v1/seasons/sea%2Fa/channels/chn%2F1'],
+            ['GET', '/v1/seasons/sea%2Fa/channels/seats'],
+            ['POST', '/v1/seasons/sea%2Fa/channels/assignments'],
+            ['POST', '/v1/seasons/sea%2Fa/channels/chn%2F1/give-back'],
+            ['POST', '/v1/seasons/sea%2Fa/channels/chn%2F1/archive'],
+            ['POST', '/v1/seasons/sea%2Fa/channels/chn%2F1/access-links'],
+            ['GET', '/v1/seasons/sea%2Fa/channels/chn%2F1/access-links'],
+            ['DELETE', '/v1/seasons/sea%2Fa/channels/chn%2F1/access-links/lnk%2F1?endActiveSessions=1'],
         ], $actual);
         self::assertNull($calls[26]['body']);
 
-        $replayIndexes = [2, 4, 5, 10, 18, 27, 29, 38, 48, 50, 51, 52, 53, 54, 55, 56, 58, 60, 61, 62, 66, 67, 68, 80, 85, 86, 87, 89, 91, 93];
+        $replayIndexes = [2, 4, 5, 10, 18, 27, 29, 38, 48, 50, 51, 52, 53, 54, 55, 56, 58, 60, 61, 62, 66, 67, 68, 80, 85, 86, 87, 89, 91, 93, 95];
         foreach ($calls as $index => $call) {
             if (in_array($index, $replayIndexes, true)) {
                 self::assertArrayHasKey('Idempotency-Key', $call['headers']);
@@ -320,6 +344,15 @@ final class SeasonTest extends TestCase
         self::assertNull($calls[92]['body']);
         self::assertSame('tables-1', $calls[93]['headers']['Idempotency-Key']);
         self::assertSame('{"categoryKeys":["club_tables"]}', $calls[93]['body']);
+        self::assertSame('channel-1', $calls[95]['headers']['Idempotency-Key']);
+        self::assertSame(
+            [
+                null, '{"name":"Members","accessIntent":"hosted_link","releaseAt":1812960000000}',
+                '{"releaseAt":null}', null, '{"channelId":null,"labels":["F-1","F-2"]}', null, null,
+                '{"label":"Newsletter","maxQuantity":4}', null, null,
+            ],
+            array_column(array_slice($calls, 94), 'body'),
+        );
     }
 
     public function testSeasonSeatsAnswersReachTheCaller(): void
