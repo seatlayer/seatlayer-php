@@ -29,6 +29,47 @@ final class Inventory
     }
 
     /**
+     * A hold carries a key of its own in the body, made for this call: the API answers
+     * a second try with the hold the first one made. The caller's key stays the header
+     * it always was, which the API reads for standing places only.
+     *
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    private function sendHold(string $path, array $body, ?string $idempotencyKey): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->postSafeToRepeat(
+            $path,
+            $body + ['idempotencyKey' => HttpClient::uuidV4()],
+            $idempotencyKey,
+        );
+    }
+
+    /**
+     * A booking is made once per `$bookingRef`, however often it arrives. When a try
+     * before this answer already made it, `booked` still names its objects.
+     *
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    private function sendBooking(string $path, array $body, ?string $idempotencyKey): array
+    {
+        /** @var array<string, mixed> $result */
+        $result = (array) $this->http->postSafeToRepeat($path, $body, $idempotencyKey, $repeated);
+        if ($repeated === true && is_array($result['booked'] ?? null) && is_array($result['alreadyBooked'] ?? null)) {
+            $result['booked'] = [...$result['booked'], ...$result['alreadyBooked']];
+        }
+
+        return $result;
+    }
+
+    /**
+     * Hold objects by label for a short time.
+     *
+     * Safe when an answer gets lost: the SDK sends the same hold again and gets the one
+     * it already made. A call with `$replaceHoldId` is sent once.
+     *
      * @param list<string>|null $labels
      * @param list<array<string, mixed>>|null $selections
      * @param list<string>|null $channelIds
@@ -55,8 +96,13 @@ final class Inventory
             'reason' => $reason,
         ], static fn (mixed $v): bool => $v !== null);
 
+        $path = $this->path($eventKey, '/hold');
+        if ($replaceHoldId === null) {
+            return $this->sendHold($path, $body, $idempotencyKey);
+        }
+
         /** @var array<string, mixed> */
-        return (array) $this->http->post($this->path($eventKey, '/hold'), $body, $idempotencyKey);
+        return (array) $this->http->post($path, $body, $idempotencyKey);
     }
 
     /**
@@ -66,7 +112,7 @@ final class Inventory
      * order get the same answer for the same inventory. `qty` above the server cap
      * is clamped, not rejected. `$nearLabels` picks seats close to these ones, and
      * `$preferAisle` starts from the aisle. `$accessibility` picks only seats with at least one of
-     * these needs, such as `['wheelchair']`.
+     * these needs, such as `['wheelchair']`. Safe when an answer gets lost, like `hold()`.
      *
      * @param list<string>|null $channelIds
      * @param list<string>|null $nearLabels
@@ -100,8 +146,7 @@ final class Inventory
             'accessibility' => $accessibility,
         ], static fn (mixed $v): bool => $v !== null);
 
-        /** @var array<string, mixed> */
-        return (array) $this->http->post($this->path($eventKey, '/best-available'), $body, $idempotencyKey);
+        return $this->sendHold($this->path($eventKey, '/best-available'), $body, $idempotencyKey);
     }
 
     /**
@@ -191,17 +236,23 @@ final class Inventory
         return (array) $this->http->get($this->path($eventKey, '/holds/' . HttpClient::encode($holdId)));
     }
 
-    /** @param list<string> $labels */
+    /**
+     * Free a hold early. Sent again when an answer gets lost: `released` is then empty
+     * if the first try had already freed the labels.
+     *
+     * @param list<string> $labels
+     */
     public function release(string $eventKey, array $labels, string $holdId): mixed
     {
-        return $this->http->post($this->path($eventKey, '/release'), ['labels' => $labels, 'holdId' => $holdId]);
+        return $this->http->postSafeToRepeat($this->path($eventKey, '/release'), ['labels' => $labels, 'holdId' => $holdId]);
     }
 
     /**
      * Book held seats, or seats by label.
      *
      * `$blockRef` books seats you set aside with `blockBestAvailable()`: send it with `$labels`
-     * and without `$holdId`.
+     * and without `$holdId`. A booking whose answer gets lost is sent again: one `$bookingRef`
+     * books each seat once.
      *
      * @param list<string>|null $labels
      * @param list<string>|null $channelIds
@@ -228,8 +279,7 @@ final class Inventory
             'blockRef' => $blockRef,
         ], static fn (mixed $v): bool => $v !== null);
 
-        /** @var array<string, mixed> */
-        return (array) $this->http->post($this->path($eventKey, '/book'), $body, $idempotencyKey);
+        return $this->sendBooking($this->path($eventKey, '/book'), $body, $idempotencyKey);
     }
 
     /**
@@ -242,8 +292,7 @@ final class Inventory
         string $bookingRef,
         ?string $idempotencyKey = null,
     ): array {
-        /** @var array<string, mixed> */
-        return (array) $this->http->post(
+        return $this->sendBooking(
             $this->path($eventKey, '/box-book'),
             ['labels' => $labels, 'bookingRef' => self::normaliseBookingRef($bookingRef)],
             $idempotencyKey,

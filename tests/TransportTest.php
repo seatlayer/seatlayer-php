@@ -144,11 +144,13 @@ final class TransportTest extends TestCase
     public function testWaitsWhatA503AsksFor(): void
     {
         $sent = [];
-        $client = $this->answering([[503, ['retry-after' => '1']], [200, []]], $sent);
-        $started = microtime(true);
-        $client->events->list();
+        Waits::$seconds = [];
+        $this->answering([[503, ['retry-after' => '5']], [200, []]], $sent)->events->list();
 
-        self::assertGreaterThanOrEqual(1.0, microtime(true) - $started);
+        self::assertCount(1, Waits::$seconds);
+        $waited = array_sum(Waits::$seconds);
+        self::assertGreaterThanOrEqual(5.0, $waited);
+        self::assertLessThanOrEqual(6.0, $waited);
         self::assertCount(2, $sent);
     }
 

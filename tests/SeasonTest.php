@@ -534,11 +534,11 @@ final class SeasonTest extends TestCase
         self::assertArrayNotHasKey('Idempotency-Key', $this->calls[0]['headers']);
         self::assertArrayNotHasKey('Idempotency-Key', $this->calls[1]['headers']);
 
-        $limited = $this->client(429, '{"error":"rate_limited"}', ['retry-after' => '0'])->seasons;
+        $limited = $this->client(503, '{"error":"unavailable"}')->seasons;
         try {
             $limited->createSeasonRenewalCheckout('sea_1', 'offer_1', ['returnUrl' => 'https://tickets.example/r']);
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(3, $this->calls);
             $keys = array_map(static fn (array $call): string => $call['headers']['Idempotency-Key'], $this->calls);
             self::assertCount(1, array_unique($keys));
@@ -546,8 +546,8 @@ final class SeasonTest extends TestCase
 
         try {
             $limited->createSeasonRenewalIntent('sea_1', 'offer_1');
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(4, $this->calls);
             self::assertArrayNotHasKey('Idempotency-Key', $this->calls[3]['headers']);
         }

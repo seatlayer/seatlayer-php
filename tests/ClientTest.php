@@ -9,6 +9,7 @@ use SeatLayer\AuthException;
 use SeatLayer\ConflictException;
 use SeatLayer\RateLimitException;
 use SeatLayer\SeatLayer;
+use SeatLayer\SeatLayerException;
 use SeatLayer\ValidationException;
 
 /** Client behaviour: auth, idempotency, retry, error mapping. */
@@ -172,7 +173,7 @@ final class ClientTest extends TestCase
         $sdk = $this->client([
             ['status' => 200, 'body' => ['releases' => []]],
             ['status' => 200, 'body' => ['releases' => []]],
-            ['status' => 429, 'body' => ['error' => 'rate_limited'], 'headers' => ['retry-after' => '0']],
+            ['status' => 503, 'body' => ['error' => 'unavailable']],
         ]);
         $sdk->events->listTicketReleases('ev/1');
         $sdk->events->updateTicketReleases('ev/1', [[
@@ -184,8 +185,8 @@ final class ClientTest extends TestCase
 
         try {
             $sdk->events->closeTicketRelease('ev/1', 'rel/1');
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(3, $this->calls);
             self::assertSame('GET', $this->call(0)['method']);
             self::assertSame('https://api.seatlayer.io/v1/events/ev%2F1/releases', $this->call(0)['url']);
@@ -451,18 +452,14 @@ final class ClientTest extends TestCase
         self::assertArrayNotHasKey('Idempotency-Key', $this->call(1)['headers']);
     }
 
-    public function testBookingMutationIsSingleAttemptWithoutIdempotencyHeader(): void
+    public function testBestAvailableBookingIsSingleAttemptWithoutIdempotencyHeader(): void
     {
-        $sdk = $this->client([[
-            'status' => 429,
-            'body' => ['error' => 'rate_limited'],
-            'headers' => ['retry-after' => '0'],
-        ]]);
+        $sdk = $this->client([['status' => 503, 'body' => ['error' => 'unavailable']]]);
 
         try {
             $sdk->inventory->bookBestAvailable('ev_1', 2, 'order-42');
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(1, $this->calls);
             self::assertArrayNotHasKey('Idempotency-Key', $this->call(0)['headers']);
         }
@@ -470,16 +467,12 @@ final class ClientTest extends TestCase
 
     public function testExplicitKeyOnUnsupportedMutationIsForwardedButDoesNotEnableRetries(): void
     {
-        $sdk = $this->client([[
-            'status' => 429,
-            'body' => ['error' => 'rate_limited'],
-            'headers' => ['retry-after' => '0'],
-        ]]);
+        $sdk = $this->client([['status' => 503, 'body' => ['error' => 'unavailable']]]);
 
         try {
             $sdk->inventory->bookBestAvailable('ev_1', 2, 'order-42', idempotencyKey: 'retry-me');
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(1, $this->calls);
             self::assertSame('retry-me', $this->call(0)['headers']['Idempotency-Key']);
         }
@@ -488,30 +481,22 @@ final class ClientTest extends TestCase
     public function testRawMutationIsSingleAttemptAndExplicitKeyDoesNotEnableRetries(): void
     {
         $sdk = $this->client([
-            [
-                'status' => 429,
-                'body' => ['error' => 'rate_limited'],
-                'headers' => ['retry-after' => '0'],
-            ],
-            [
-                'status' => 429,
-                'body' => ['error' => 'rate_limited'],
-                'headers' => ['retry-after' => '0'],
-            ],
+            ['status' => 503, 'body' => ['error' => 'unavailable']],
+            ['status' => 503, 'body' => ['error' => 'unavailable']],
         ]);
 
         try {
             $sdk->request('POST', '/v1/future-mutation', body: ['value' => 1]);
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(1, $this->calls);
             self::assertArrayNotHasKey('Idempotency-Key', $this->call(0)['headers']);
         }
 
         try {
             $sdk->request('POST', '/v1/future-mutation', body: ['value' => 1], idempotencyKey: 'retry-me');
-            self::fail('expected RateLimitException');
-        } catch (RateLimitException) {
+            self::fail('expected SeatLayerException');
+        } catch (SeatLayerException) {
             self::assertCount(2, $this->calls);
             self::assertSame('retry-me', $this->call(1)['headers']['Idempotency-Key']);
         }
@@ -663,12 +648,16 @@ final class ClientTest extends TestCase
             reason: 'partner checkout',
         );
 
+        $body = json_decode((string) $this->call(0)['body'], true);
+        self::assertIsArray($body);
+        self::assertIsString($body['idempotencyKey']);
+        unset($body['idempotencyKey']);
         self::assertSame([
             'labels' => ['A-1'],
             'channelIds' => ['ch_partner'],
             'ignoreChannelRestrictions' => false,
             'reason' => 'partner checkout',
-        ], json_decode((string) $this->call(0)['body'], true));
+        ], $body);
     }
 
     public function testExtendedInventoryContractsAreSentExactly(): void

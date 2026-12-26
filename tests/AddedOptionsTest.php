@@ -466,7 +466,13 @@ final class AddedOptionsTest extends TestCase
         self::assertCount(1, $this->sent);
         self::assertSame($method, $this->sent[0]['method']);
         self::assertSame('https://api.seatlayer.io' . $path, $this->sent[0]['url']);
-        self::assertEquals($body, $this->sentBody(0));
+        $sent = $this->sentBody(0);
+        if (str_ends_with($path, '/best-available')) {
+            self::assertIsArray($sent);
+            self::assertIsString($sent['idempotencyKey'], 'a hold carries a key made for that call');
+            unset($sent['idempotencyKey']);
+        }
+        self::assertEquals($body, $sent);
         if ($key !== null) {
             self::assertSame($key, $this->sent[0]['headers']['Idempotency-Key'] ?? null);
         }

@@ -15,23 +15,24 @@ namespace SeatLayer;
 final class HttpClient
 {
     /** This package's version, sent in the User-Agent. A test keeps it equal to the changelog. */
-    public const VERSION = '0.12.0';
+    public const VERSION = '0.13.0';
 
     public const DEFAULT_BASE_URL = 'https://api.seatlayer.io';
-    public const DEFAULT_MAX_RETRIES = 3;
+
+    /** The most times one call is sent, the first included. */
+    public const DEFAULT_MAX_RETRIES = 5;
+
+    /** The time limit of one try, in seconds. The first try of a read gets at most 5. */
     public const DEFAULT_TIMEOUT = 30.0;
+
+    /** The time limit of the whole call, with every try and wait, in seconds. */
+    public const DEFAULT_TOTAL_TIMEOUT = 60.0;
+
+    /** Opening a connection takes well under a second; one that takes this long will not open. */
+    private const CONNECT_TIMEOUT = 10.0;
 
     /** The API's own charset for Idempotency-Key. */
     private const IDEMPOTENCY_KEY_PATTERN = '/\A[A-Za-z0-9._:-]{1,128}\z/';
-
-    /**
-     * The longest Retry-After the client sleeps through on its own, in seconds. A
-     * rate-limit window rolls over within a minute. A longer wait goes back to the
-     * caller as the error, which carries the number, instead of blocking a request
-     * handler for it.
-     */
-    private const MAX_RATE_LIMIT_WAIT = 60.0;
-    private const MAX_UNAVAILABLE_WAIT = 10.0;
 
     public readonly string $baseUrl;
 
@@ -46,7 +47,17 @@ final class HttpClient
 
     private int $curlProcess = 0;
 
+    private readonly float $totalTimeout;
+
+    /** A rate-limit wait adds to the default total time limit, never to one the caller chose. */
+    private readonly bool $waitsOutRateLimits;
+
     /**
+     * @param int $maxRetries The most times one call is sent, the first included; 1 turns repeats off.
+     * @param float $timeout The time limit of one try, in seconds. The first try of a read gets at most 5.
+     * @param null|float $totalTimeout The time limit of the whole call, with every try and wait: 60 seconds,
+     *     or `$timeout` when that is longer. Only the wait a 429 asks for may go past that default; a limit
+     *     you set is never passed.
      * @param null|callable(string, string, array<string, string>, ?string, float): array{status:int, body:string, headers:array<string,string>} $transport
      */
     public function __construct(
@@ -55,6 +66,7 @@ final class HttpClient
         private readonly int $maxRetries = self::DEFAULT_MAX_RETRIES,
         private readonly float $timeout = self::DEFAULT_TIMEOUT,
         ?callable $transport = null,
+        ?float $totalTimeout = null,
     ) {
         if ($secretKey === '') {
             throw new \InvalidArgumentException('A SeatLayer secret key is required.');
@@ -72,6 +84,8 @@ final class HttpClient
 
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->transport = $transport;
+        $this->totalTimeout = $totalTimeout ?? max(self::DEFAULT_TOTAL_TIMEOUT, $timeout);
+        $this->waitsOutRateLimits = $totalTimeout === null;
         $this->mode = match (true) {
             str_starts_with($secretKey, 'sk_test_') => 'test',
             str_starts_with($secretKey, 'sk_live_') => 'live',
@@ -90,6 +104,11 @@ final class HttpClient
     }
 
     /**
+     * Send a raw request.
+     *
+     * A read is sent again when it fails. A change is sent once, because the SDK
+     * cannot know that an unknown operation is safe to repeat.
+     *
      * @param array<string, mixed>|null $query
      * @param array<string, mixed>|null $body
      */
@@ -100,22 +119,26 @@ final class HttpClient
         ?array $body = null,
         ?string $idempotencyKey = null,
     ): mixed {
-        return $this->performRequest($method, $path, $query, $body, false, $idempotencyKey);
+        $repeat = in_array(strtoupper($method), ['GET', 'HEAD'], true) ? Repeat::Read : Repeat::Once;
+
+        return $this->performRequest($method, $path, $query, $body, $repeat, $idempotencyKey);
     }
 
     /**
      * @param array<string, mixed>|null $query
      * @param array<string, mixed>|object|string|null $body
+     * @param null|bool $repeated set to whether the request was sent more than once
      */
     private function performRequest(
         string $method,
         string $path,
         ?array $query,
         array|object|string|null $body,
-        bool $headerReplay,
+        Repeat $repeat,
         ?string $idempotencyKey,
         ?string $contentType = null,
         bool $rawText = false,
+        ?bool &$repeated = null,
     ): mixed {
         $url = $this->baseUrl . $path;
         if ($query !== null) {
@@ -138,69 +161,120 @@ final class HttpClient
             $headers['Content-Type'] = $contentType ?? 'application/json';
         }
 
-        $read = in_array(strtoupper($method), ['GET', 'HEAD'], true);
-        if (!$read && ($headerReplay || $idempotencyKey !== null)) {
+        $replayKey = null;
+        if ($repeat === Repeat::Replay || ($repeat !== Repeat::Read && $idempotencyKey !== null)) {
             $key = $idempotencyKey ?? self::uuidV4();
             self::assertValidIdempotencyKey($key);
+            // Set once before the loop, so every try carries one key.
             $headers['Idempotency-Key'] = $key;
+            $replayKey = $repeat === Repeat::Replay ? $key : null;
         }
 
-        $attemptLimit = $read || $headerReplay ? $this->maxRetries : 1;
-        $lastError = null;
-        for ($attempt = 0; $attempt < $attemptLimit; $attempt++) {
+        $totalTries = max(1, $this->maxRetries);
+        $deadline = self::now() + $this->totalTimeout;
+        // Tries that got no usable answer. An answer that the first try is still running
+        // is not one.
+        $failures = 0;
+        $stillRunning = 0;
+        $crashed = null;
+        for ($sent = 1; ; $sent++) {
+            $repeated = $sent > 1;
+            $lastTry = $failures >= $totalTries - 1;
+            $limit = min($this->timeout, max(0.001, $deadline - self::now()));
+            // A long download is not cut short: it is being answered.
+            if ($repeat === Repeat::Read && $sent === 1 && !$lastTry && !$rawText) {
+                $limit = min($limit, Repeat::FIRST_READ_TIMEOUT);
+            }
+
+            $rateLimited = false;
             try {
-                $response = $this->send($method, $url, $headers, $payload, $read || $headerReplay);
+                $response = $this->send($method, $url, $headers, $payload, $limit, $repeat !== Repeat::Once);
             } catch (ConnectionException $error) {
-                $lastError = $error;
-                if ($attempt < $attemptLimit - 1) {
-                    self::sleepSeconds(self::jitterSeconds($attempt));
-                    continue;
-                }
-                throw $error;
+                $response = $error;
             }
+            if ($response instanceof ConnectionException) {
+                $failure = $response;
+                $failures++;
+                $again = !$lastTry && ($repeat !== Repeat::Once || Repeat::neverSent($failure));
+                $wait = $again ? Repeat::failureWait($failures) : null;
+            } else {
+                $status = $response['status'];
+                if ($status >= 200 && $status < 300) {
+                    if ($rawText) {
+                        return $response['body'];
+                    }
+                    if ($status === 204 || $response['body'] === '') {
+                        return null;
+                    }
 
-            $status = $response['status'];
-            if ($status >= 200 && $status < 300) {
-                if ($rawText) {
-                    return $response['body'];
-                }
-                if ($status === 204 || $response['body'] === '') {
-                    return null;
+                    try {
+                        return json_decode($response['body'], true, 512, JSON_THROW_ON_ERROR);
+                    } catch (\JsonException $error) {
+                        $failure = new ConnectionException(
+                            sprintf('%s %s answered %d with a body that is not JSON.', $method, $path, $status),
+                            0,
+                            $error,
+                        );
+                        $failure->idempotencyKey = $replayKey;
+                        throw $failure;
+                    }
                 }
 
-                try {
-                    return json_decode($response['body'], true, 512, JSON_THROW_ON_ERROR);
-                } catch (\JsonException $error) {
-                    throw new ConnectionException(
-                        sprintf('%s %s answered %d with a body that is not JSON.', $method, $path, $status),
-                        0,
-                        $error,
-                    );
+                $decoded = json_decode($response['body'], true);
+                /** @var array<string, mixed> $errorBody */
+                $errorBody = is_array($decoded) ? $decoded : [];
+                $retryAfter = self::parseRetryAfter($response['headers'], $errorBody);
+                $failure = SeatLayerException::fromResponse(
+                    $status,
+                    $errorBody,
+                    $response['headers']['x-request-id'] ?? null,
+                    $retryAfter ?? 1.0,
+                );
+
+                if (
+                    $repeat === Repeat::Replay
+                    && $status === 409
+                    && $failure->errorCode === 'idempotency_in_progress'
+                ) {
+                    // An earlier try is still running, and its answer will be this call's
+                    // answer. After a 500 nothing is running any more: the 500 is the news.
+                    if ($crashed !== null) {
+                        throw $crashed;
+                    }
+                    $wait = Repeat::answerWait($status, min(++$stillRunning, 4), $retryAfter);
+                } else {
+                    $failures++;
+                    if ($status === 500) {
+                        $crashed = $failure;
+                    }
+                    $rateLimited = $status === 429;
+                    $again = !$lastTry && Repeat::isWorthwhile($status)
+                        // A refused call did nothing. After any other failure a call that
+                        // could happen twice is not repeated.
+                        && ($repeat !== Repeat::Once || $rateLimited)
+                        // The API knows when even the same key must not be sent again.
+                        && !($repeat === Repeat::Replay && ($errorBody['retryable'] ?? null) === false);
+                    $wait = $again ? Repeat::answerWait($status, $failures, $retryAfter) : null;
                 }
             }
+            $failure->idempotencyKey = $replayKey;
 
-            $decoded = json_decode($response['body'], true);
-            /** @var array<string, mixed> $errorBody */
-            $errorBody = is_array($decoded) ? $decoded : [];
-            $retryAfter = self::parseRetryAfter($response['headers'], $errorBody);
-
-            if (self::isRetryableStatus($status) && $attempt < $attemptLimit - 1) {
-                $delay = self::retryDelay($status, $attempt, $retryAfter);
-                if ($delay !== null) {
-                    self::sleepSeconds($delay);
-                    continue;
-                }
+            if ($wait === null) {
+                throw $failure;
             }
-
-            throw SeatLayerException::fromResponse(
-                $status,
-                $errorBody,
-                $response['headers']['x-request-id'] ?? null,
-                $retryAfter ?? 1.0,
-            );
+            if ($rateLimited && $this->waitsOutRateLimits) {
+                $deadline += $wait;
+            } elseif ($deadline - self::now() - $wait < Repeat::SHORTEST_TRY) {
+                throw $failure;
+            }
+            usleep((int) round($wait * 1_000_000));
         }
+    }
 
-        throw $lastError ?? new ConnectionException('Request failed with no attempts made.');
+    /** Seconds on a clock that never jumps. */
+    private static function now(): float
+    {
+        return hrtime(true) / 1e9;
     }
 
     /** @param array<string, mixed>|null $query */
@@ -216,7 +290,7 @@ final class HttpClient
      */
     public function getText(string $path, ?array $query = null): string
     {
-        $body = $this->performRequest('GET', $path, $query, null, false, null, null, true);
+        $body = $this->performRequest('GET', $path, $query, null, Repeat::Read, null, null, true);
 
         return is_string($body) ? $body : '';
     }
@@ -224,7 +298,7 @@ final class HttpClient
     /** @param array<string, mixed>|null $body */
     public function post(string $path, ?array $body = null, ?string $idempotencyKey = null): mixed
     {
-        return $this->performRequest('POST', $path, null, $body, false, $idempotencyKey);
+        return $this->performRequest('POST', $path, null, $body, Repeat::Once, $idempotencyKey);
     }
 
     /**
@@ -234,7 +308,7 @@ final class HttpClient
      */
     public function postObject(string $path, array $body = [], ?string $idempotencyKey = null): mixed
     {
-        return $this->performRequest('POST', $path, null, (object) $body, false, $idempotencyKey);
+        return $this->performRequest('POST', $path, null, (object) $body, Repeat::Once, $idempotencyKey);
     }
 
     /** @param array<string, mixed>|null $body */
@@ -243,7 +317,7 @@ final class HttpClient
         ?array $body = null,
         ?string $idempotencyKey = null,
     ): mixed {
-        return $this->performRequest('POST', $path, null, $body, true, $idempotencyKey);
+        return $this->performRequest('POST', $path, null, $body, Repeat::Replay, $idempotencyKey);
     }
 
     /**
@@ -256,7 +330,7 @@ final class HttpClient
         array $body = [],
         ?string $idempotencyKey = null,
     ): mixed {
-        return $this->performRequest('POST', $path, null, (object) $body, true, $idempotencyKey);
+        return $this->performRequest('POST', $path, null, (object) $body, Repeat::Replay, $idempotencyKey);
     }
 
     /**
@@ -272,13 +346,39 @@ final class HttpClient
         ?string $idempotencyKey = null,
         ?array $query = null,
     ): mixed {
-        return $this->performRequest($method, $path, $query, $body, true, $idempotencyKey);
+        return $this->performRequest($method, $path, $query, $body, Repeat::Replay, $idempotencyKey);
+    }
+
+    /**
+     * POST a mutation whose body names what it does, so the API does it once however
+     * often it arrives. `$repeated` is set to whether it was sent more than once: the
+     * answer may then be about the earlier try.
+     *
+     * @internal
+     *
+     * @param array<string, mixed> $body
+     */
+    public function postSafeToRepeat(
+        string $path,
+        array $body,
+        ?string $idempotencyKey = null,
+        ?bool &$repeated = null,
+    ): mixed {
+        return $this->performRequest(
+            'POST',
+            $path,
+            null,
+            $body,
+            Repeat::Safe,
+            $idempotencyKey,
+            repeated: $repeated,
+        );
     }
 
     /** @param array<string, mixed> $body */
     public function put(string $path, array $body): mixed
     {
-        return $this->performRequest('PUT', $path, null, $body, false, null);
+        return $this->performRequest('PUT', $path, null, $body, Repeat::Once, null);
     }
 
     /**
@@ -288,7 +388,7 @@ final class HttpClient
      */
     public function putObject(string $path, array $body = []): mixed
     {
-        return $this->performRequest('PUT', $path, null, (object) $body, false, null);
+        return $this->performRequest('PUT', $path, null, (object) $body, Repeat::Once, null);
     }
 
     /** Upload raw poster bytes without JSON/base64 transformation. */
@@ -299,13 +399,13 @@ final class HttpClient
             throw new \InvalidArgumentException('Unsupported poster content type: ' . $contentType);
         }
 
-        return $this->performRequest('PUT', $path, null, $bytes, false, null, $contentType);
+        return $this->performRequest('PUT', $path, null, $bytes, Repeat::Once, null, $contentType);
     }
 
     /** @param array<string, mixed> $body */
     public function patch(string $path, array $body): mixed
     {
-        return $this->performRequest('PATCH', $path, null, $body, false, null);
+        return $this->performRequest('PATCH', $path, null, $body, Repeat::Once, null);
     }
 
     /**
@@ -314,7 +414,7 @@ final class HttpClient
      */
     public function delete(string $path, ?array $query = null, ?array $body = null): mixed
     {
-        return $this->performRequest('DELETE', $path, $query, $body, false, null);
+        return $this->performRequest('DELETE', $path, $query, $body, Repeat::Once, null);
     }
 
     /** Percent-encode a path segment, including slashes. */
@@ -325,13 +425,20 @@ final class HttpClient
 
     /**
      * @param array<string, string> $headers
+     * @param float $limit the time limit of this try, in seconds
      * @param bool $resendable whether the request is safe to send twice
      * @return array{status:int, body:string, headers:array<string,string>}
      */
-    private function send(string $method, string $url, array $headers, ?string $payload, bool $resendable): array
-    {
+    private function send(
+        string $method,
+        string $url,
+        array $headers,
+        ?string $payload,
+        float $limit,
+        bool $resendable,
+    ): array {
         if ($this->transport !== null) {
-            return ($this->transport)($method, $url, $headers, $payload, $this->timeout);
+            return ($this->transport)($method, $url, $headers, $payload, $limit);
         }
 
         $handle = $this->curlHandle();
@@ -340,7 +447,8 @@ final class HttpClient
             CURLOPT_URL => $url,
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => (int) ceil($this->timeout),
+            CURLOPT_TIMEOUT_MS => (int) ceil($limit * 1000),
+            CURLOPT_CONNECTTIMEOUT_MS => (int) (self::CONNECT_TIMEOUT * 1000),
             // Every encoding this curl can read, so long lists travel compressed.
             CURLOPT_ENCODING => '',
             // curl sends a request again on its own when a kept connection turns out to
@@ -369,8 +477,17 @@ final class HttpClient
         // A cut error answer still has its status, which says more than the cut does.
         $cutError = curl_errno($handle) === CURLE_PARTIAL_FILE && $status >= 400;
         if ($body === false && !$cutError) {
+            $error = curl_errno($handle);
+            // A time-out before the connection stood is a failed connection.
+            if ($error === CURLE_OPERATION_TIMEOUTED && curl_getinfo($handle, CURLINFO_PRETRANSFER_TIME) <= 0) {
+                $error = CURLE_COULDNT_CONNECT;
+            }
+            // A kept connection can die without a word, and curl would go on using it: over
+            // HTTP/2 a time-out ends only the request. The next one starts on a new connection.
+            $this->curl = null;
             throw new ConnectionException(
                 sprintf('Request to %s %s failed: %s', $method, $url, curl_error($handle)),
+                $error,
             );
         }
 
@@ -398,44 +515,6 @@ final class HttpClient
     }
 
     /**
-     * Retry only what is safe to retry. 429 and 5xx are transient by definition;
-     * a 4xx is the API saying the request itself is wrong, and retrying it only
-     * burns rate-limit budget and delays the error the caller needs to see.
-     */
-    private static function isRetryableStatus(int $status): bool
-    {
-        return $status === 429 || $status === 408 || ($status >= 500 && $status < 600);
-    }
-
-    /**
-     * Exponential with full jitter, so a fleet of workers limited at the same moment
-     * does not retry in lockstep and re-limit itself.
-     */
-    private static function jitterSeconds(int $attempt): float
-    {
-        return (mt_rand() / mt_getrandmax()) * min(8.0, 0.25 * (2 ** $attempt));
-    }
-
-    /**
-     * How long to wait before the next attempt, or null when the server asked for more
-     * than the client waits: an earlier attempt could not succeed.
-     */
-    private static function retryDelay(int $status, int $attempt, ?float $retryAfter): ?float
-    {
-        if ($retryAfter === null) {
-            return $status === 429 ? 1.0 : self::jitterSeconds($attempt);
-        }
-        $longest = $status === 429 ? self::MAX_RATE_LIMIT_WAIT : self::MAX_UNAVAILABLE_WAIT;
-
-        return $retryAfter <= $longest ? $retryAfter : null;
-    }
-
-    private static function sleepSeconds(float $seconds): void
-    {
-        usleep((int) round($seconds * 1_000_000));
-    }
-
-    /**
      * Seconds the server asked for, or null when it did not say.
      *
      * @param array<string, string> $headers
@@ -453,7 +532,8 @@ final class HttpClient
         return (is_int($field) || is_float($field)) && $field >= 0 ? (float) $field : null;
     }
 
-    private static function uuidV4(): string
+    /** @internal */
+    public static function uuidV4(): string
     {
         $bytes = random_bytes(16);
         $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
