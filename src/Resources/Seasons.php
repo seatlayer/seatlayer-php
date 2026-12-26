@@ -73,6 +73,18 @@ final class Seasons
         return (array) $this->http->postObject(self::path($seasonKey, $suffix), $body);
     }
 
+    /**
+     * For a change that its action id names: the API makes it once however often it arrives.
+     *
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    private function postSafeToRepeat(string $seasonKey, string $suffix, array $body): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->postSafeToRepeat(self::path($seasonKey, $suffix), $body);
+    }
+
     /** @return array<string, mixed> */
     public function listSeasons(
         ?string $workspaceId = null,
@@ -329,14 +341,19 @@ final class Seasons
         return $this->get($seasonKey, '/holds/' . HttpClient::encode($operationId));
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * Book a held season seat after your payment. `$bookActionId` names the booking, so the SDK
+     * sends it again after a lost answer: it is made once.
+     *
+     * @return array<string, mixed>
+     */
     public function bookSeasonHold(
         string $seasonKey,
         string $operationId,
         string $bookActionId,
         string $bookingRef,
     ): array {
-        return $this->post($seasonKey, '/holds/' . HttpClient::encode($operationId) . '/book', [
+        return $this->postSafeToRepeat($seasonKey, '/holds/' . HttpClient::encode($operationId) . '/book', [
             'bookActionId' => $bookActionId,
             'bookingRef' => $bookingRef,
         ]);
@@ -349,6 +366,9 @@ final class Seasons
     }
 
     /**
+     * Cancel a season booking. `$cancelActionId` names the cancel, so the SDK sends it again after
+     * a lost answer.
+     *
      * @param 'preserve'|'release' $rightDisposition
      * @return array<string, mixed>
      */
@@ -360,7 +380,7 @@ final class Seasons
         string $planActivationId,
         string $rightDisposition,
     ): array {
-        return $this->post($seasonKey, '/bookings/' . HttpClient::encode($actionId) . '/cancel', [
+        return $this->postSafeToRepeat($seasonKey, '/bookings/' . HttpClient::encode($actionId) . '/cancel', [
             'cancelActionId' => $cancelActionId,
             'bookingRef' => $bookingRef,
             'planActivationId' => $planActivationId,
@@ -469,7 +489,12 @@ final class Seasons
         );
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * Renew after your own payment. `$commitActionId` names the renewal, so the SDK sends it again
+     * after a lost answer: it is made once.
+     *
+     * @return array<string, mixed>
+     */
     public function commitSeasonRenewalOffer(
         string $seasonKey,
         string $offerId,
@@ -478,7 +503,7 @@ final class Seasons
         string $bookingRef,
         string $planActivationId,
     ): array {
-        return $this->post(
+        return $this->postSafeToRepeat(
             $seasonKey,
             '/renewal-offers/' . HttpClient::encode($offerId) . '/commit',
             [

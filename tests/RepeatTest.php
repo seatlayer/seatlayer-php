@@ -262,4 +262,30 @@ final class RepeatTest extends TestCase
         // Without a lost try the answer is passed on as it is.
         self::assertSame([], $inventory->book('ev_1', labels: ['A-1'], bookingRef: 'order-1')['booked']);
     }
+
+    /** @param \Closure(SeatLayer): array<string, mixed> $call */
+    #[DataProvider('callsWithAnActionId')]
+    public function testASeasonOrRunBookingGoesOutAgainUnderItsActionId(\Closure $call): void
+    {
+        $call($this->sdk([self::LOST, [503, ['error' => 'temporarily_unavailable']], self::DONE]));
+
+        self::assertCount(3, $this->sent);
+        self::assertSame($this->sent[0]['body'], $this->sent[1]['body']);
+        self::assertSame($this->sent[0]['body'], $this->sent[2]['body']);
+    }
+
+    /** @return array<string, array{\Closure(SeatLayer): array<string, mixed>}> */
+    public static function callsWithAnActionId(): array
+    {
+        return [
+            'season booking' => [static fn (SeatLayer $sdk): array => $sdk->seasons
+                ->bookSeasonHold('sea_1', 'sop_1', 'book-1', 'order-1')],
+            'season cancel' => [static fn (SeatLayer $sdk): array => $sdk->seasons
+                ->cancelSeasonBooking('sea_1', 'book-1', 'cancel-1', 'order-1', 'pa_1', 'release')],
+            'renewal' => [static fn (SeatLayer $sdk): array => $sdk->seasons
+                ->commitSeasonRenewalOffer('sea_1', 'sro_1', 'commit-1', 'order-1', 'order-1', 'pa_1')],
+            'run booking' => [static fn (SeatLayer $sdk): array => $sdk->performanceGroups
+                ->bookHold('pg_1', 'pgh_1', 'book-1', 'order-1')],
+        ];
+    }
 }

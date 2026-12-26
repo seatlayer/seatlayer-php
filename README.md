@@ -494,6 +494,7 @@ you set yourself is never passed.
 | The 49 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
 | `inventory->hold`, `inventory->holdBestAvailable` | Sent again with a key made for that call, so you get the hold the first try made. A hold with `replaceHoldId` is sent once |
 | `inventory->book`, `inventory->boxOfficeBook` | Sent again: one `bookingRef` books each seat once |
+| `seasons->bookSeasonHold`, `performanceGroups->bookHold`, `seasons->commitSeasonRenewalOffer`, `seasons->cancelSeasonBooking` | Sent again: your action id names the booking, the renewal or the cancel, so it is made once |
 | `inventory->release` | Sent again |
 | Every other change, and `request` with a change | Sent once |
 
@@ -504,7 +505,8 @@ refused) and after a 429, because the API did nothing in both cases.
 and `errorCode`, or a `ConnectionException` when there was no usable answer. After a
 `ConnectionException` or a 5xx the change may still have been made. For the 49 changes the error has
 `idempotencyKey`: send the same call with `idempotencyKey: $e->idempotencyKey` to finish it. For a
-booking send the same `bookingRef` again. For any other change, read the state first.
+booking send the same `bookingRef` again, and for a season or run booking the same action id too.
+For any other change, read the state first.
 
 **Exact header replay.** Forty-nine mutations use it:
 
