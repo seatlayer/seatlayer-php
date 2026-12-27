@@ -305,9 +305,10 @@ final class Seasons
      *
      * `planActivationId` picks the package when more than one is published, and `purpose`
      * `rehearsal` tries the sale before it opens. `buyerEmail` and `buyerName` prefill SeatLayer
-     * checkout.
+     * checkout. `channelIds` names the Season channels this buyer may take seats from, up to 20,
+     * each with `accessIntent` `server`. `includePublic` may be false only beside it.
      *
-     * @param array{allowedOrigin:string,includePublic:bool,expiresInSeconds?:int,maxQuantity?:?int,buyerRef?:?string,planActivationId?:string,purpose?:'sale'|'rehearsal',buyerEmail?:?string,buyerName?:?string} $params
+     * @param array{allowedOrigin:string,includePublic:bool,channelIds?:list<string>,expiresInSeconds?:int,maxQuantity?:?int,buyerRef?:?string,planActivationId?:string,purpose?:'sale'|'rehearsal',buyerEmail?:?string,buyerName?:?string} $params
      * @return array<string, mixed>
      */
     public function createSeasonBuyerAccessSession(string $seasonKey, array $params): array
@@ -904,6 +905,139 @@ final class Seasons
             $params,
             $idempotencyKey,
         );
+    }
+
+    /**
+     * List the Season's sales channels, with what each keeps, sold and earned.
+     *
+     * @return array<string, mixed>
+     */
+    public function listSeasonChannels(string $seasonKey): array
+    {
+        return $this->get($seasonKey, '/channels');
+    }
+
+    /**
+     * Create a Season sales channel: the same seats kept on every date. `accessIntent` says who
+     * sells its seats, and at `releaseAt` (epoch milliseconds) its free seats go back to Public
+     * sale by themselves. Retried safely with one Idempotency-Key.
+     *
+     * @param array{name:string,accessIntent?:'hosted_link'|'internal'|'server'|'none',releaseAt?:?int} $params
+     * @return array<string, mixed>
+     */
+    public function createSeasonChannel(string $seasonKey, array $params, ?string $idempotencyKey = null): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->mutationWithHeaderReplay(
+            'POST',
+            self::path($seasonKey, '/channels'),
+            $params,
+            $idempotencyKey,
+        );
+    }
+
+    /**
+     * Change a Season channel. `releaseAt` null keeps its seats until you give them back.
+     *
+     * @param array{name?:string,accessIntent?:'hosted_link'|'internal'|'server'|'none',releaseAt?:?int} $params
+     * @return array<string, mixed>
+     */
+    public function updateSeasonChannel(string $seasonKey, string $channelId, array $params): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->patch(self::channelPath($seasonKey, $channelId), $params);
+    }
+
+    /**
+     * List the seat labels of each channel. Seats on Public sale are not in it.
+     *
+     * @return array<string, mixed>
+     */
+    public function listSeasonChannelSeats(string $seasonKey): array
+    {
+        return $this->get($seasonKey, '/channels/seats');
+    }
+
+    /**
+     * Give seats to a channel on every date, up to 5,000 a call, or back to Public sale with a
+     * null channel. `refused` in the answer names each seat that stayed where it was.
+     *
+     * @param list<string> $labels
+     * @return array<string, mixed>
+     */
+    public function updateSeasonChannelAssignments(string $seasonKey, ?string $channelId, array $labels): array
+    {
+        return $this->post($seasonKey, '/channels/assignments', ['channelId' => $channelId, 'labels' => $labels]);
+    }
+
+    /**
+     * Give a channel's free seats back to Public sale on every date now. The channel stays.
+     *
+     * @return array<string, mixed>
+     */
+    public function giveBackSeasonChannelSeats(string $seasonKey, string $channelId): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post(self::channelPath($seasonKey, $channelId, '/give-back'));
+    }
+
+    /**
+     * End a channel: its private links stop at once and its free seats go back to Public sale.
+     *
+     * @return array<string, mixed>
+     */
+    public function archiveSeasonChannel(string $seasonKey, string $channelId): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->post(self::channelPath($seasonKey, $channelId, '/archive'));
+    }
+
+    /**
+     * Create a private link that sells the channel's seats. The `url` appears once: store it at
+     * once. This call is sent once.
+     *
+     * @param array{label?:?string,includePublic?:bool,expiresAt?:int,maxRedemptions?:int,maxQuantity?:int,sessionTtlSeconds?:int,reason?:string} $params
+     * @return array<string, mixed>
+     */
+    public function createSeasonAccessLink(string $seasonKey, string $channelId, array $params = []): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->postObject(self::channelPath($seasonKey, $channelId, '/access-links'), $params);
+    }
+
+    /**
+     * List a channel's private links. Never the address itself.
+     *
+     * @return array<string, mixed>
+     */
+    public function listSeasonAccessLinks(string $seasonKey, string $channelId): array
+    {
+        /** @var array<string, mixed> */
+        return (array) $this->http->get(self::channelPath($seasonKey, $channelId, '/access-links'));
+    }
+
+    /**
+     * Turn a private link off. `$endActiveSessions` also ends the visits of buyers who opened it
+     * before.
+     *
+     * @return array<string, mixed>
+     */
+    public function revokeSeasonAccessLink(
+        string $seasonKey,
+        string $channelId,
+        string $linkId,
+        bool $endActiveSessions = false,
+    ): array {
+        /** @var array<string, mixed> */
+        return (array) $this->http->delete(
+            self::channelPath($seasonKey, $channelId, '/access-links/' . HttpClient::encode($linkId)),
+            ['endActiveSessions' => $endActiveSessions ? '1' : null],
+        );
+    }
+
+    private static function channelPath(string $seasonKey, string $channelId, string $suffix = ''): string
+    {
+        return self::path($seasonKey, '/channels/' . HttpClient::encode($channelId) . $suffix);
     }
 
     /**
