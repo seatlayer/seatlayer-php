@@ -42,6 +42,17 @@ composer require seatlayer/seatlayer-php
 
 Requires PHP 8.1 or newer with `ext-curl`, `ext-json` and `ext-hash`. No Composer dependencies.
 
+### Versions
+
+From 1.0.0 on, a 1.x update can add calls, options and answer fields, but it never removes or
+renames one, so your code keeps working. An update may drop a PHP version that its makers no longer
+support.
+
+**Coming from 0.x?** Run `composer require seatlayer/seatlayer-php:^1.0`. A range such as `^0.13`
+does not reach it. The
+[changelog](https://github.com/seatlayer/seatlayer-php/blob/main/CHANGELOG.md) says what to check in
+your code.
+
 ## Quick start
 
 ```php
